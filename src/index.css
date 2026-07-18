@@ -1,0 +1,174 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* ── Surface tokens ── */
+    --color-background: #f8fafc;
+    --color-surface: #ffffff;
+    --color-card: #f1f5f9;
+    --color-elevated: #e2e8f0;
+
+    /* ── Text tokens ── */
+    --color-text-primary: #1e293b;
+    --color-text-secondary: #64748b;
+    --color-text-tertiary: #94a3b8;
+
+    /* ── Semantic colors ── */
+    --color-success: #10b981;
+    --color-warning: #f59e0b;
+    --color-error: #ef4444;
+
+    /* ── Interactive accent ── */
+    --color-accent: #3b82f6;
+    --color-accent-hover: #2563eb;
+    --color-accent-light: #60a5fa;
+
+    /* ── Status backgrounds ── */
+    --color-status-todo: #dbeafe;
+    --color-status-inprogress: #f8f5ea;
+    --color-status-done: #dcfce7;
+
+    /* ── Radii ── */
+    --radius-sm: 0.25rem;
+    --radius-md: 0.375rem;
+    --radius-lg: 0.5rem;
+
+    /* ── Typography ── */
+    --font-display: 'Inter', sans-serif;
+    --font-body: 'Inter', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+
+    /* ── Spacing ── */
+    --spacing-content-sm: 0.5rem;
+    --spacing-content-md: 0.625rem;
+    --spacing-content-lg: 1rem;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: var(--color-background);
+    color: var(--color-text-primary);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    color: var(--color-text-primary);
+  }
+
+  code, pre, kbd {
+    font-family: var(--font-mono);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  /* ── Card ── */
+  .card {
+    @apply bg-card rounded-md border border-elevated;
+  }
+
+  /* ── Status badges ── */
+  .status-todo {
+    background-color: var(--color-status-todo);
+    color: var(--color-text-primary);
+    @apply rounded-md border border-elevated;
+  }
+  .status-inprogress {
+    background-color: var(--color-status-inprogress);
+    color: var(--color-text-primary);
+    @apply rounded-md border border-elevated;
+  }
+  .status-done {
+    background-color: var(--color-status-done);
+    color: var(--color-text-primary);
+    @apply rounded-md border border-elevated;
+  }
+
+  /* ── Buttons ── */
+  .btn-primary {
+    @apply bg-blue-500 hover:bg-blue-600 text-white font-medium rounded-md px-4 py-2 transition-colors duration-150;
+  }
+  .btn-secondary {
+    @apply border border-elevated bg-surface text-slate-700 hover:bg-slate-100 font-medium rounded-md px-4 py-2 transition-colors duration-150;
+  }
+  .btn-danger {
+    @apply bg-red-500 hover:bg-red-600 text-white font-medium rounded-md px-4 py-2 transition-colors duration-150;
+  }
+
+  /* ── Input ── */
+  .input {
+    @apply w-full rounded-md border border-elevated bg-surface px-3 py-2 text-sm text-slate-700 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 transition-colors;
+  }
+
+  /* ── Card typography ── */
+  .task-title {
+    @apply font-semibold text-lg leading-tight;
+  }
+  .task-meta {
+    @apply text-sm text-slate-500 mt-1;
+  }
+
+  /* ── Compact badge ── */
+  .status-badge-compact {
+    @apply text-xs px-2 py-0.5 rounded-md font-medium;
+  }
+}
+
+@layer utilities {
+  /* ── Monospace helper ── */
+  .mono-structure {
+    @apply font-mono text-xs;
+  }
+
+  /* ── Sharp border ── */
+  .border-sharp {
+    @apply rounded-sm;
+  }
+
+  /* ── Shadows ── */
+  .shadow-elevation {
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.08);
+  }
+  .shadow-modal {
+    box-shadow: 0 8px 24px 0 rgba(0, 0, 0, 0.12);
+  }
+
+  /* ── Animations ── */
+  .animate-fadeIn {
+    animation: fadeIn 0.2s ease-out;
+  }
+  .animate-slideUp {
+    animation: slideUp 0.25s ease-out;
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
