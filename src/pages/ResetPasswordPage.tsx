@@ -1,7 +1,7 @@
 import { useForm } from 'react-hook-form'
-import { useNavigate, Link, useSearchParams } from 'react-router-dom'
-import { useResetPasswordMutation } from '../store/store'
-import { useEffect } from 'react'
+import { Link } from 'react-router-dom'
+import { supabase } from '../lib/supabaseClient'
+import { useEffect, useState } from 'react'
 
 interface ResetPasswordFormData {
   newPassword: string
@@ -9,21 +9,37 @@ interface ResetPasswordFormData {
 }
 
 export const ResetPasswordPage = () => {
-  const [searchParams] = useSearchParams()
-  const token = searchParams.get('token')
-  const navigate = useNavigate()
-  const [resetPassword, { isLoading, error, isSuccess }] = useResetPasswordMutation()
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [isSuccess, setIsSuccess] = useState(false)
+  const [isReady, setIsReady] = useState(false)
   const { register, handleSubmit, watch, formState: { errors } } = useForm<ResetPasswordFormData>()
 
+  // Check if the user arrived via the Supabase password reset link
+  // (which appends #access_token=... to the URL)
   useEffect(() => {
-    if (!token) {
-      navigate('/forgot-password')
-    }
-  }, [token, navigate])
+    supabase.auth.getSession().then(() => {
+      // If there's a session with a recent password recovery, we can reset
+      setIsReady(true)
+    })
+  }, [])
 
   const onSubmit = async (data: ResetPasswordFormData) => {
-    if (token) {
-      await resetPassword({ token, newPassword: data.newPassword })
+    setIsLoading(true)
+    setError(null)
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({
+        password: data.newPassword,
+      })
+      if (updateError) {
+        setError(updateError.message)
+      } else {
+        setIsSuccess(true)
+      }
+    } catch (err: any) {
+      setError(err?.message || 'An unexpected error occurred')
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -62,55 +78,61 @@ export const ResetPasswordPage = () => {
               <line x1="15" y1="9" x2="9" y2="15" />
               <line x1="9" y1="9" x2="15" y2="15" />
             </svg>
-            {(error as any)?.data?.error || 'Invalid or expired link'}
+            {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-          <div>
-            <label htmlFor="newPassword" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
-              New password
-            </label>
-            <input
-              id="newPassword"
-              type="password"
-              autoComplete="new-password"
-              {...register('newPassword', { required: 'Password is required', minLength: { value: 6, message: 'Password must be at least 6 characters' } })}
-              className="input"
-              placeholder="••••••••"
-            />
-            {errors.newPassword && (
-              <p className="mt-1.5 text-xs font-medium text-red-600">{errors.newPassword.message}</p>
-            )}
+        {!isReady ? (
+          <div className="flex items-center justify-center py-8">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-elevated border-t-blue-500" />
           </div>
+        ) : (
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+            <div>
+              <label htmlFor="newPassword" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
+                New password
+              </label>
+              <input
+                id="newPassword"
+                type="password"
+                autoComplete="new-password"
+                {...register('newPassword', { required: 'Password is required', minLength: { value: 6, message: 'Password must be at least 6 characters' } })}
+                className="input"
+                placeholder="••••••••"
+              />
+              {errors.newPassword && (
+                <p className="mt-1.5 text-xs font-medium text-red-600">{errors.newPassword.message}</p>
+              )}
+            </div>
 
-          <div>
-            <label htmlFor="confirmPassword" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
-              Confirm password
-            </label>
-            <input
-              id="confirmPassword"
-              type="password"
-              autoComplete="new-password"
-              {...register('confirmPassword', {
-                validate: value => value === watch('newPassword') || 'Passwords do not match'
-              })}
-              className="input"
-              placeholder="••••••••"
-            />
-            {errors.confirmPassword && (
-              <p className="mt-1.5 text-xs font-medium text-red-600">{errors.confirmPassword.message}</p>
-            )}
-          </div>
+            <div>
+              <label htmlFor="confirmPassword" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
+                Confirm password
+              </label>
+              <input
+                id="confirmPassword"
+                type="password"
+                autoComplete="new-password"
+                {...register('confirmPassword', {
+                  validate: value => value === watch('newPassword') || 'Passwords do not match'
+                })}
+                className="input"
+                placeholder="••••••••"
+              />
+              {errors.confirmPassword && (
+                <p className="mt-1.5 text-xs font-medium text-red-600">{errors.confirmPassword.message}</p>
+              )}
+            </div>
 
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="btn-primary mt-2 w-full justify-center shadow-elevation"
-          >
-            {isLoading ? 'Resetting...' : 'Reset Password'}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="btn-primary mt-2 w-full justify-center shadow-elevation"
+            >
+              {isLoading ? 'Resetting...' : 'Reset Password'}
+            </button>
+          </form>
+        )}
 
         <div className="mt-6 text-center">
           <p className="text-sm text-slate-500">

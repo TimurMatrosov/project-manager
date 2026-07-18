@@ -1,7 +1,6 @@
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router-dom'
-import { useDispatch } from 'react-redux'
-import { useRegisterUserMutation, setAuth } from '../store/store'
+import { supabase } from '../lib/supabaseClient'
 import { useState } from 'react'
 
 interface SignupFormData {
@@ -12,18 +11,33 @@ interface SignupFormData {
 }
 
 export const SignupPage = () => {
-  const dispatch = useDispatch()
-  const [registerUser, { isLoading, error }] = useRegisterUserMutation()
+  const [error, setError] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(false)
   const { register, handleSubmit, watch, formState: { errors } } = useForm<SignupFormData>()
   const [success, setSuccess] = useState(false)
 
   const onSubmit = async (data: SignupFormData) => {
+    setIsLoading(true)
+    setError(null)
     try {
-      const result = await registerUser({ name: data.name, email: data.email, password: data.password }).unwrap()
-      dispatch(setAuth({ token: result.token, user: result.user }))
-      setSuccess(true)
+      const { error: signUpError } = await supabase.auth.signUp({
+        email: data.email,
+        password: data.password,
+        options: {
+          data: {
+            name: data.name,
+          },
+        },
+      })
+      if (signUpError) {
+        setError(signUpError.message)
+      } else {
+        setSuccess(true)
+      }
     } catch (err: any) {
-      // Error already displayed in UI
+      setError(err?.message || 'An unexpected error occurred')
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -62,7 +76,7 @@ export const SignupPage = () => {
               <line x1="15" y1="9" x2="9" y2="15" />
               <line x1="9" y1="9" x2="15" y2="15" />
             </svg>
-            {(error as any)?.data?.error || 'Registration failed'}
+            {error}
           </div>
         )}
 

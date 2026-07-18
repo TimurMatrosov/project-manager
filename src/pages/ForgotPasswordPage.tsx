@@ -1,17 +1,35 @@
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router-dom'
-import { useForgotPasswordMutation } from '../store/store'
+import { supabase } from '../lib/supabaseClient'
+import { useState } from 'react'
 
 interface ForgotPasswordFormData {
   email: string
 }
 
 export const ForgotPasswordPage = () => {
-  const [forgotPassword, { isLoading, error, isSuccess }] = useForgotPasswordMutation()
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [isSuccess, setIsSuccess] = useState(false)
   const { register, handleSubmit, formState: { errors } } = useForm<ForgotPasswordFormData>()
 
   const onSubmit = async (data: ForgotPasswordFormData) => {
-    await forgotPassword(data)
+    setIsLoading(true)
+    setError(null)
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(data.email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      })
+      if (resetError) {
+        setError(resetError.message)
+      } else {
+        setIsSuccess(true)
+      }
+    } catch (err: any) {
+      setError(err?.message || 'An unexpected error occurred')
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   if (isSuccess) {
@@ -22,7 +40,7 @@ export const ForgotPasswordPage = () => {
             <p className="mb-1 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Check Email</p>
             <h2 className="text-2xl font-light text-slate-700">Reset link sent</h2>
           </div>
-          <p className="text-slate-600">{(error as any)?.data?.message || 'If an account exists for this email, a reset link has been sent.'}</p>
+          <p className="text-slate-600">If an account exists for this email, a reset link has been sent.</p>
           <Link
             to="/login"
             className="btn-primary mt-6 inline-block shadow-elevation"
@@ -49,7 +67,7 @@ export const ForgotPasswordPage = () => {
               <line x1="15" y1="9" x2="9" y2="15" />
               <line x1="9" y1="9" x2="15" y2="15" />
             </svg>
-            {(error as any)?.data?.error || 'Something went wrong'}
+            {error}
           </div>
         )}
 

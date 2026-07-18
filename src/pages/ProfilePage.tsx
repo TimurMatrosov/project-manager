@@ -1,41 +1,31 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useDispatch } from 'react-redux'
-import { useGetMeQuery, useUpdateProfileMutation, useChangePasswordMutation, logout } from '../store/store'
-
-interface EditProfileFormData {
-  name: string
-  avatar: string
-}
+import { useSelector } from 'react-redux'
+import { supabase } from '../lib/supabaseClient'
+import { useUpdateProfileMutation, useChangePasswordMutation, RootState } from '../store/store'
 
 export const ProfilePage = () => {
   const navigate = useNavigate()
-  const dispatch = useDispatch()
-  const { data: user, isLoading } = useGetMeQuery()
+  const session = useSelector((state: RootState) => state.auth.session)
+  const user = session?.user
+
   const [updateProfile, { isLoading: isUpdating }] = useUpdateProfileMutation()
   const [changePassword, { isLoading: isChangingPassword }] = useChangePasswordMutation()
   const [isEditing, setIsEditing] = useState(false)
 
-  const handleLogout = () => {
-    dispatch(logout())
+  const handleLogout = async () => {
+    await supabase.auth.signOut()
+    // AuthInitializer's onAuthStateChange will dispatch clearSession
     navigate('/login')
   }
 
-  const handleSaveProfile = async (data: EditProfileFormData) => {
+  const handleSaveProfile = async (data: { name: string; avatar: string }) => {
     try {
       await updateProfile(data).unwrap()
       setIsEditing(false)
     } catch (err) {
       // Error handled
     }
-  }
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-24">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-elevated border-t-blue-500" />
-      </div>
-    )
   }
 
   if (!user) {
@@ -59,14 +49,14 @@ export const ProfilePage = () => {
             {isEditing ? (
               <input
                 type="text"
-                defaultValue={user.name}
-                onBlur={(e) => handleSaveProfile({ name: e.target.value, avatar: user.avatar || '' })}
+                defaultValue={user.user_metadata?.name || ''}
+                onBlur={(e) => handleSaveProfile({ name: e.target.value, avatar: user.user_metadata?.avatar || '' })}
                 className="input max-w-xs text-right"
                 placeholder="Your name"
               />
             ) : (
               <dd className="mt-1 text-sm text-slate-600 flex items-center gap-2">
-                {user.name}
+                {user.user_metadata?.name || user.email}
                 <button
                   onClick={() => setIsEditing(true)}
                   className="text-xs text-blue-600 hover:text-blue-500"
@@ -85,8 +75,8 @@ export const ProfilePage = () => {
               <dt className="font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Avatar URL</dt>
               <input
                 type="text"
-                defaultValue={user.avatar || ''}
-                onBlur={(e) => handleSaveProfile({ name: user.name, avatar: e.target.value })}
+                defaultValue={user.user_metadata?.avatar || ''}
+                onBlur={(e) => handleSaveProfile({ name: user.user_metadata?.name || '', avatar: e.target.value })}
                 className="input mt-1 w-full text-sm"
                 placeholder="https://example.com/avatar.png"
               />

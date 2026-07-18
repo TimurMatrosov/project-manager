@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import Database from 'better-sqlite3';
@@ -7,6 +8,7 @@ import nodemailer from 'nodemailer';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
+import { createClient } from '@supabase/supabase-js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -14,6 +16,24 @@ const __dirname = dirname(__filename);
 const app = express();
 const PORT = 3000;
 const FRONTEND_URL = 'http://localhost:5173';
+
+// ─── Supabase Admin Client (for JWT verification) ────────────
+// Uses the service_role key (NOT the anon key) because this server
+// needs to call supabase.auth.getUser(token) to verify JWTs sent
+// by the frontend. The anon key would also work for getUser(), but
+// the service_role key is the standard choice for server-side
+// verification — it is not affected by RLS policies and will
+// continue to work even if anon permissions are restricted.
+// IMPORTANT: Never expose the service_role key to the client.
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+if (!supabaseUrl || !supabaseServiceRoleKey) {
+  console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variables.');
+  process.exit(1);
+}
+
+const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 
 app.use(cors());
 app.use(express.json());
@@ -136,91 +156,29 @@ function getTaskWithAssignee(row) {
   return { ...row, assignee: user || null };
 }
 
-// ─── Auth (simple token-based) ────────────────────────────
-const AUTH_TOKENS = {}
-
-app.post('/api/auth/login', (req, res) => {
-  const { email, password } = req.body;
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (!user || !user.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
-    return res.status(401).json({ error: 'Invalid credentials' });
+// ─── Middleware: verify Supabase JWT ─────────────────────────
+async function authMiddleware(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Unauthorized' });
   }
-  const token = `Bearer ${crypto.randomUUID()}`;
-  AUTH_TOKENS[token] = { id: user.id, name: user.name, email: user.email };
-  res.json({ token, user: { id: user.id, name: user.name, email: user.email, isVerified: !!user.is_verified } });
-});
 
-app.post('/api/auth/register', async (req, res) => {
-  const { name, email, password } = req.body;
-  if (!name || !email || !password) return res.status(400).json({ error: 'All fields required' });
+  const token = authHeader.slice(7); // Remove "Bearer " prefix
 
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
-  if (existing) return res.status(409).json({ error: 'Email already registered' });
-
-  const id = `usr_${Date.now()}`;
-  const passwordHash = bcrypt.hashSync(password, 10);
-  const verifyToken = crypto.randomBytes(32).toString('hex');
-  const verifyExpires = new Date(Date.now() + 24*60*60*1000).toISOString();
-
-  db.prepare('INSERT INTO users (id, name, email, password_hash, is_verified, verify_token, verify_token_expires) VALUES (?, ?, ?, ?, 0, ?, ?)').run(
-    id, name, email, passwordHash, verifyToken, verifyExpires
-  );
-
-  const link = `${FRONTEND_URL}/verify-email?token=${verifyToken}`;
   try {
-    await sendMail(email, 'Verify your email', `<p>Please verify your email: <a href="${link}">${link}</a></p>`);
-  } catch (e) {
-    console.error('[MAIL] Failed to send verification email', e);
-  }
-
-  const token = `Bearer ${crypto.randomUUID()}`;
-  AUTH_TOKENS[token] = { id, name, email };
-  res.status(201).json({ token, user: { id, name, email, isVerified: false } });
-});
-
-app.post('/api/auth/verify-email', (req, res) => {
-  const { token } = req.body;
-  const user = db.prepare('SELECT * FROM users WHERE verify_token = ?').get(token);
-  if (!user || !user.verify_token_expires || new Date(user.verify_token_expires).getTime() < Date.now()) {
-    return res.status(400).json({ error: 'Invalid or expired verification link' });
-  }
-  db.prepare('UPDATE users SET is_verified = 1, verify_token = NULL, verify_token_expires = NULL WHERE id = ?').run(user.id);
-  res.json({ message: 'Email verified successfully' });
-});
-
-app.post('/api/auth/forgot-password', async (req, res) => {
-  const { email } = req.body;
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (user) {
-    const resetToken = crypto.randomBytes(32).toString('hex');
-    const resetExpires = new Date(Date.now() + 60*60*1000).toISOString();
-    db.prepare('UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?').run(resetToken, resetExpires, user.id);
-    try {
-      await sendMail(email, 'Reset your password', `<p>Click to reset your password: <a href="${FRONTEND_URL}/reset-password?token=${resetToken}">${FRONTEND_URL}/reset-password?token=${resetToken}</a></p>`);
-    } catch (e) {
-      console.error('[MAIL] failed to send reset email', e);
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    if (error || !user) {
+      return res.status(401).json({ error: 'Unauthorized' });
     }
+    req.user = {
+      id: user.id,
+      email: user.email,
+      name: user.user_metadata?.name || user.email,
+    };
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: 'Unauthorized' });
   }
-  res.json({ message: 'If an account exists for this email, a reset link has been sent.' });
-});
-
-app.post('/api/auth/reset-password', (req, res) => {
-  const { token, newPassword } = req.body;
-  const user = db.prepare('SELECT * FROM users WHERE reset_token = ?').get(token);
-  if (!user || !user.reset_token_expires || new Date(user.reset_token_expires).getTime() < Date.now()) {
-    return res.status(400).json({ error: 'Invalid or expired reset link' });
-  }
-  const passwordHash = bcrypt.hashSync(newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ?, reset_token = NULL, reset_token_expires = NULL WHERE id = ?').run(passwordHash, user.id);
-  res.json({ message: 'Password reset successfully' });
-});
-
-// ─── Middleware: verify auth ────────────────────────────────
-function authMiddleware(req, res, next) {
-  const token = req.headers.authorization;
-  if (!token || !AUTH_TOKENS[token]) return res.status(401).json({ error: 'Unauthorized' });
-  req.user = AUTH_TOKENS[token];
-  next();
 }
 
 // ─── Users ──────────────────────────────────────────────────
@@ -230,8 +188,15 @@ app.get('/api/users', authMiddleware, (_req, res) => {
 });
 
 app.get('/api/users/me', authMiddleware, (req, res) => {
-  const user = db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(req.user.id);
-  if (!user) return res.status(404).json({ error: 'User not found' });
+  // Look up the user in our local DB by Supabase user ID
+  let user = db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(req.user.id);
+  if (!user) {
+    // If the user doesn't exist in our local DB yet, create them
+    db.prepare('INSERT INTO users (id, name, email) VALUES (?, ?, ?)').run(
+      req.user.id, req.user.name, req.user.email
+    );
+    user = db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(req.user.id);
+  }
   res.json(user);
 });
 
@@ -338,22 +303,18 @@ app.get('/api/tasks/:id', authMiddleware, (req, res) => {
   const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
 
-  // Resolve assignee: select id, name, email, avatar from users where id = task.assignee_id, or null if none
   const assignee = task.assignee_id 
     ? db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(task.assignee_id)
     : null;
 
-  // Fetch comments: SELECT c.*, u.name as author_name, u.avatar as author_avatar FROM comments c JOIN users u ON c.user_id = u.id WHERE c.task_id = ? ORDER BY c.created_at ASC
   const comments = db.prepare(`
     SELECT c.*, u.name as author_name, u.avatar as author_avatar
     FROM comments c JOIN users u ON c.user_id = u.id
     WHERE c.task_id = ? ORDER BY c.created_at ASC
   `).all(req.params.id);
 
-  // Fetch files: SELECT * FROM files WHERE task_id = ?
   const files = db.prepare('SELECT * FROM files WHERE task_id = ?').all(req.params.id);
 
-  // Respond with every field mapped to camelCase
   res.json({
     id: task.id,
     projectId: task.project_id,
@@ -390,11 +351,8 @@ app.delete('/api/tasks/:id', authMiddleware, (req, res) => {
   const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
   
-  // Delete comments and files for this task first (FOREIGN KEY constraints)
   db.prepare('DELETE FROM comments WHERE task_id = ?').run(req.params.id);
   db.prepare('DELETE FROM files WHERE task_id = ?').run(req.params.id);
-  
-  // Delete the task
   db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
   res.json({ success: true });
 });

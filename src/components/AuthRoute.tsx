@@ -3,9 +3,9 @@ import { Navigate } from 'react-router-dom'
 import { RootState } from '../store/store'
 
 export const AuthRoute = ({ children }: { children: React.ReactNode }) => {
-  const token = useSelector((state: RootState) => state.auth.token)
+  const session = useSelector((state: RootState) => state.auth.session)
 
-  if (token) {
+  if (session) {
     return <Navigate to="/" replace />
   }
 

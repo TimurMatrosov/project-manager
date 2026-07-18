@@ -1,56 +1,76 @@
 import { configureStore, createSlice, PayloadAction } from '@reduxjs/toolkit'
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
 import type { Comment, File as ApiFile, Project, Task, User } from '../types'
+import { supabase } from '../lib/supabaseClient'
 
-// ─── Auth Slice ──────────────────────────────────────────────
+// ─── Auth Slice (Supabase-based) ─────────────────────────────
 interface AuthState {
-  token: string | null
-  user: { id: string; name: string; email: string } | null
+  session: {
+    access_token: string
+    user: {
+      id: string
+      email: string
+      user_metadata: { name?: string; avatar?: string }
+    } | null
+  } | null
+}
+
+const initialState: AuthState = {
+  session: null,
 }
 
 const authSlice = createSlice({
   name: 'auth',
-  initialState: ((): AuthState => {
-    try {
-      const stored = localStorage.getItem('token')
-      return { token: stored, user: null }
-    } catch {
-      return { token: null, user: null }
-    }
-  })(),
+  initialState,
   reducers: {
-    setAuth: (state, action: PayloadAction<{ token: string; user: AuthState['user'] }>) => {
-      state.token = action.payload.token
-      state.user = action.payload.user
-      localStorage.setItem('token', action.payload.token)
+    setSession: (state, action: PayloadAction<AuthState['session']>) => {
+      state.session = action.payload
     },
-    logout: (state) => {
-      state.token = null
-      state.user = null
-      localStorage.removeItem('token')
+    clearSession: (state) => {
+      state.session = null
     },
   },
 })
 
-export const { setAuth, logout } = authSlice.actions
+export const { setSession, clearSession } = authSlice.actions
 
 // ─── API with Auth Hook ──────────────────────────────────────
 const baseQuery = fetchBaseQuery({
   baseUrl: '/api',
-  prepareHeaders: (headers) => {
-    const rawToken = localStorage.getItem('token')
-    if (rawToken && !headers.has('authorization')) {
-      const token = rawToken.startsWith('Bearer ') ? rawToken : `Bearer ${rawToken}`
-      headers.set('authorization', token)
+  prepareHeaders: async (headers) => {
+    // Get the current Supabase access token
+    const { data } = await supabase.auth.getSession()
+    const token = data.session?.access_token
+    if (token && !headers.has('authorization')) {
+      headers.set('authorization', `Bearer ${token}`)
     }
     return headers
   },
 })
 
+/**
+ * Wraps the base query with automatic 401 handling.
+ *
+ * When any API call returns a 401 response, we sign out from Supabase
+ * (which triggers onAuthStateChange → clearSession in Redux) and
+ * redirect to /login.
+ */
+const baseQueryWithReauth: typeof baseQuery = async (args, api, extraOptions) => {
+  const result = await baseQuery(args, api, extraOptions)
+
+  if (result.error && 'status' in result.error && result.error.status === 401) {
+    // Sign out from Supabase — onAuthStateChange will dispatch clearSession
+    await supabase.auth.signOut()
+    window.location.href = '/login'
+  }
+
+  return result
+}
+
 // ─── Project API ─────────────────────────────────────────────
 export const projectApi = createApi({
   reducerPath: 'projectApi',
-  baseQuery,
+  baseQuery: baseQueryWithReauth,
   tagTypes: ['Project', 'Task', 'User'],
   endpoints: (build) => ({
     // ── Projects ──────────────────────────────────────────────
@@ -85,8 +105,6 @@ export const projectApi = createApi({
     }),
 
     // ── Tasks ─────────────────────────────────────────────────
-    // NOTE: Tasks are loaded via getProject (nested `tasks` array).
-    // Backend does NOT have a separate /projects/:id/tasks endpoint.
     createTask: build.mutation<
       Task,
       { projectId: string; title: string; description?: string; status?: Task['status']; assigneeId?: string; deadline?: string }
@@ -131,35 +149,7 @@ export const projectApi = createApi({
       providesTags: (_result, _error, id) => [{ type: 'Task' as const, id }],
     }),
 
-    // ── Auth ──────────────────────────────────────────────────
-    login: build.mutation<
-      { user: User; token: string },
-      { email: string; password: string }
-    >({
-      query: (body) => ({
-        url: '/auth/login',
-        method: 'POST',
-        body,
-      }),
-    }),
-
-    registerUser: build.mutation<{ user: User; token: string }, { name: string; email: string; password: string }>({
-      query: (body) => ({ url: '/auth/register', method: 'POST', body }),
-    }),
-
-    verifyEmail: build.mutation<{ message: string }, { token: string }>({
-      query: (body) => ({ url: '/auth/verify-email', method: 'POST', body }),
-    }),
-
-    forgotPassword: build.mutation<{ message: string }, { email: string }>({
-      query: (body) => ({ url: '/auth/forgot-password', method: 'POST', body }),
-    }),
-
-    resetPassword: build.mutation<{ message: string }, { token: string; newPassword: string }>({
-      query: (body) => ({ url: '/auth/reset-password', method: 'POST', body }),
-    }),
-
-    // ── Users ─────────────────────────────────────────────────
+    // ── Users (for assignee list) ─────────────────────────────
     getUsers: build.query<User[], void>({
       query: () => '/users',
       providesTags: ['User'],
@@ -168,11 +158,6 @@ export const projectApi = createApi({
     getUser: build.query<User, string>({
       query: (id) => `/users/${id}`,
       providesTags: (_result, _error, id) => [{ type: 'User' as const, id }],
-    }),
-
-    getMe: build.query<User, void>({
-      query: () => '/users/me',
-      providesTags: ['User'],
     }),
 
     updateProfile: build.mutation<User, { name?: string; avatar?: string }>({
@@ -238,14 +223,8 @@ export const {
   useUpdateTaskMutation,
   useDeleteTaskMutation,
   useGetTaskQuery,
-  useLoginMutation,
-  useRegisterUserMutation,
-  useVerifyEmailMutation,
-  useForgotPasswordMutation,
-  useResetPasswordMutation,
   useGetUsersQuery,
   useGetUserQuery,
-  useGetMeQuery,
   useUpdateProfileMutation,
   useChangePasswordMutation,
   useAddTaskCommentMutation,
@@ -253,7 +232,7 @@ export const {
   useUploadTaskFileMutation,
 } = projectApi
 
-// ─── Store Configurator (hook that attaches auth to RTK Query) ─
+// ─── Store Configurator ──────────────────────────────────────
 import { TypedUseSelectorHook, useDispatch as useRD, useSelector as useRS } from 'react-redux'
 
 interface AppState {

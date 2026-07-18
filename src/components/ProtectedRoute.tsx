@@ -3,9 +3,9 @@ import { Navigate, Outlet } from 'react-router-dom'
 import { RootState } from '../store/store'
 
 export const ProtectedRoute = () => {
-  const token = useSelector((state: RootState) => state.auth.token)
+  const session = useSelector((state: RootState) => state.auth.session)
 
-  if (!token) {
+  if (!session) {
     return <Navigate to="/login" replace />
   }
 

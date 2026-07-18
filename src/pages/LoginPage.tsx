@@ -1,7 +1,7 @@
 import { useForm } from 'react-hook-form'
 import { useNavigate, Link } from 'react-router-dom'
-import { useDispatch } from 'react-redux'
-import { useLoginMutation, setAuth } from '../store/store'
+import { supabase } from '../lib/supabaseClient'
+import { useState } from 'react'
 
 interface LoginFormData {
   email: string
@@ -10,17 +10,28 @@ interface LoginFormData {
 
 export const LoginPage = () => {
   const navigate = useNavigate()
-  const dispatch = useDispatch()
-  const [login, { isLoading, error }] = useLoginMutation()
+  const [error, setError] = useState<string | null>(null)
+  const [isLoading, setIsLoading] = useState(false)
   const { register, handleSubmit, formState: { errors } } = useForm<LoginFormData>()
 
   const onSubmit = async (data: LoginFormData) => {
+    setIsLoading(true)
+    setError(null)
     try {
-      const result = await login(data).unwrap()
-      dispatch(setAuth({ token: result.token, user: result.user }))
-      navigate('/')
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: data.email,
+        password: data.password,
+      })
+      if (signInError) {
+        setError(signInError.message)
+      } else {
+        // AuthInitializer's onAuthStateChange will dispatch setSession
+        navigate('/')
+      }
     } catch (err: any) {
-      // Error already displayed in UI
+      setError(err?.message || 'An unexpected error occurred')
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -75,7 +86,7 @@ export const LoginPage = () => {
                 <line x1="15" y1="9" x2="9" y2="15" />
                 <line x1="9" y1="9" x2="15" y2="15" />
               </svg>
-              Invalid email or password
+              {error}
             </div>
           )}
 

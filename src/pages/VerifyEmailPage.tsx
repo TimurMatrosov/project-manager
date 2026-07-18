@@ -1,17 +1,36 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useVerifyEmailMutation } from '../store/store'
+import { supabase } from '../lib/supabaseClient'
 
 export const VerifyEmailPage = () => {
   const [searchParams] = useSearchParams()
   const token = searchParams.get('token')
-  const [verifyEmail, { isLoading, error, isSuccess }] = useVerifyEmailMutation()
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [isSuccess, setIsSuccess] = useState(false)
 
   useEffect(() => {
     if (token) {
-      verifyEmail({ token })
+      // Supabase handles email verification via the redirect URL with
+      // #access_token=... in the hash fragment. If we're on this page
+      // with a token query param, it's from the old custom flow.
+      // For Supabase, verification is handled automatically when the
+      // user clicks the link in their email (which redirects to the site
+      // with the access token in the URL hash).
+      // We just need to check if the session is now active.
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session) {
+          setIsSuccess(true)
+        } else {
+          setError('Verification link is invalid or expired.')
+        }
+        setIsLoading(false)
+      })
+    } else {
+      setIsLoading(false)
+      setError('No verification token provided.')
     }
-  }, [token, verifyEmail])
+  }, [token])
 
   if (isLoading) {
     return (
@@ -54,7 +73,7 @@ export const VerifyEmailPage = () => {
           <p className="mb-1 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Error</p>
           <h2 className="text-2xl font-light text-slate-700">Verification failed</h2>
         </div>
-        <p className="text-slate-600">{(error as any)?.data?.error || 'Invalid or expired verification link'}</p>
+        <p className="text-slate-600">{error || 'Invalid or expired verification link'}</p>
         <Link
           to="/forgot-password"
           className="btn-primary mt-6 inline-block shadow-elevation"
