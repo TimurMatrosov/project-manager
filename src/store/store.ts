@@ -58,11 +58,21 @@ const baseQueryWithReauth: typeof baseQuery = async (args, api, extraOptions) =>
   return result
 }
 
-// ─── Response types for user tasks ────────────────────────────
+// ─── Response types ────────────────────────────────────────────
 interface UserTasksResponse {
   user: User
   tasks: (Task & { project_name: string; project_id: string })[]
 }
+
+// ─── Helpers ───────────────────────────────────────────────────
+const MAX_TASK_SIZE_BYTES = 100 * 1024 * 1024 // 100MB
+
+function getCurrentTaskSize(task: Task): number {
+  if (!task.files) return 0
+  return task.files.reduce((sum, f) => sum + (f.fileSize || 0), 0)
+}
+
+export { MAX_TASK_SIZE_BYTES, getCurrentTaskSize }
 
 // ─── Project API ─────────────────────────────────────────────
 export const projectApi = createApi({
@@ -198,11 +208,39 @@ export const projectApi = createApi({
       ],
     }),
 
-    // ── Task Files ────────────────────────────────────────────
+    // ── Task Files (multipart upload) ─────────────────────────
+    uploadTaskFiles: build.mutation<ApiFile[], { taskId: string; files: File[] }>({
+      query: ({ taskId, files }) => {
+        const formData = new FormData()
+        for (const file of files) {
+          formData.append('files', file)
+        }
+        return {
+          url: `/tasks/${taskId}/files`,
+          method: 'POST',
+          body: formData,
+        }
+      },
+      invalidatesTags: (_result, _error, { taskId }) => [
+        { type: 'Task' as const, id: taskId },
+      ],
+    }),
+
+    deleteTaskFile: build.mutation<{ success: boolean }, { taskId: string; fileId: string }>({
+      query: ({ taskId, fileId }) => ({
+        url: `/tasks/${taskId}/files/${fileId}`,
+        method: 'DELETE',
+      }),
+      invalidatesTags: (_result, _error, { taskId }) => [
+        { type: 'Task' as const, id: taskId },
+      ],
+    }),
+
+    // ── Legacy single-file upload (kept for compatibility) ────
     addTaskFile: build.mutation<ApiFile, { taskId: string; file: File }>({
       query: ({ taskId, file }) => {
         const formData = new FormData()
-        formData.append('file', file)
+        formData.append('files', file)
         return {
           url: `/tasks/${taskId}/files`,
           method: 'POST',
@@ -217,7 +255,7 @@ export const projectApi = createApi({
     uploadTaskFile: build.mutation<ApiFile, { taskId: string; file: File }>({
       query: ({ taskId, file }) => {
         const formData = new FormData()
-        formData.append('file', file)
+        formData.append('files', file)
         return {
           url: `/tasks/${taskId}/files`,
           method: 'POST',
@@ -249,6 +287,8 @@ export const {
   useAddTaskCommentMutation,
   useAddTaskFileMutation,
   useUploadTaskFileMutation,
+  useUploadTaskFilesMutation,
+  useDeleteTaskFileMutation,
 } = projectApi
 
 // ─── Store Configurator ──────────────────────────────────────

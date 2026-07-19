@@ -1,20 +1,75 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useGetTaskQuery, useUpdateTaskMutation, useDeleteTaskMutation } from '../store/store'
+import { useGetTaskQuery, useUpdateTaskMutation, useDeleteTaskMutation, useUploadTaskFilesMutation, useDeleteTaskFileMutation, getCurrentTaskSize, MAX_TASK_SIZE_BYTES } from '../store/store'
 import { StatusBadge } from '../components/StatusBadge'
 import { EmptyState } from '../components/EmptyState'
 import type { TaskStatus } from '../types'
 
+const MAX_MB = MAX_TASK_SIZE_BYTES / 1024 / 1024
+
 export const TaskPage = () => {
   const { taskId } = useParams<{ taskId: string }>()
   const navigate = useNavigate()
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const { data: task, isLoading } = useGetTaskQuery(taskId!, { skip: !taskId })
   const [updateTask] = useUpdateTaskMutation()
   const [deleteTask, { isLoading: deleting }] = useDeleteTaskMutation()
+  const [uploadTaskFiles, { isLoading: isUploading }] = useUploadTaskFilesMutation()
+  const [deleteTaskFile, { isLoading: isDeletingFile }] = useDeleteTaskFileMutation()
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  // File upload state
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [showFileDeleteDialog, setShowFileDeleteDialog] = useState<{ fileId: string; fileName: string } | null>(null)
+  const [fileDeleteError, setFileDeleteError] = useState<string | null>(null)
+
+  const formatFileSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files || files.length === 0 || !task) return
+
+    setUploadError(null)
+    const fileArray = Array.from(files)
+
+    // Frontend size check
+    const currentSize = getCurrentTaskSize(task)
+    const newSize = fileArray.reduce((sum, f) => sum + f.size, 0)
+
+    if (currentSize + newSize > MAX_TASK_SIZE_BYTES) {
+      const currentMB = Math.round((currentSize / 1024 / 1024) * 10) / 10
+      setUploadError(`Upload would exceed ${MAX_MB}MB total per task. Current usage: ${currentMB}MB. Please remove some files first.`)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
+
+    try {
+      await uploadTaskFiles({ taskId: task.id, files: fileArray }).unwrap()
+    } catch (err: any) {
+      const msg = err?.data?.error || err?.data?.message || 'Upload failed'
+      setUploadError(msg)
+    }
+
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const handleDeleteFile = async () => {
+    if (!showFileDeleteDialog || !taskId) return
+    setFileDeleteError(null)
+    try {
+      await deleteTaskFile({ taskId, fileId: showFileDeleteDialog.fileId }).unwrap()
+      setShowFileDeleteDialog(null)
+    } catch (err) {
+      setFileDeleteError('Failed to delete file')
+    }
+  }
 
   if (!taskId) {
     return (
@@ -65,6 +120,9 @@ export const TaskPage = () => {
       setDeleteError('Failed to delete task')
     }
   }
+
+  const currentSize = getCurrentTaskSize(task)
+  const sizePercent = Math.round((currentSize / MAX_TASK_SIZE_BYTES) * 100)
 
   return (
     <div className="space-y-6 animate-fadeIn max-w-3xl">
@@ -175,30 +233,124 @@ export const TaskPage = () => {
       )}
 
       {/* Files */}
-      {task.files.length > 0 && (
-        <div className="rounded-md border border-elevated bg-surface p-6">
-          <p className="mb-4 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
+      <div className="rounded-md border border-elevated bg-surface p-6">
+        <div className="flex items-center justify-between mb-4">
+          <p className="font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
             {String(task.files.length).padStart(2, '0')} Files
+            {task.files.length > 0 && (
+              <span className="ml-2 font-normal text-slate-400">
+                · {formatFileSize(currentSize)} / {MAX_MB}MB
+              </span>
+            )}
           </p>
+          {/* Size bar */}
+          {task.files.length > 0 && (
+            <div className="w-24 h-1.5 bg-card rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${sizePercent > 90 ? 'bg-red-500' : sizePercent > 70 ? 'bg-amber-500' : 'bg-blue-500'}`}
+                style={{ width: `${Math.min(sizePercent, 100)}%` }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Upload area */}
+        <div
+          className="relative rounded-md border-2 border-dashed border-elevated p-4 text-center hover:border-slate-400 transition-colors cursor-pointer mb-4"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={handleFileSelect}
+          />
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 text-slate-400 mx-auto mb-2">
+            <path d="M7 16a4 4 0 0 1-.88 2.12l-1.42.71A4 4 0 0 1 2 18V6a4 4 0 0 1 4-4h12a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H7z" />
+          </svg>
+          <p className="text-xs text-slate-500">
+            {isUploading ? 'Uploading...' : 'Click to upload files (max 10MB each, 100MB total per task)'}
+          </p>
+        </div>
+
+        {uploadError && (
+          <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+            {uploadError}
+          </div>
+        )}
+
+        {/* File list */}
+        {task.files.length > 0 && (
           <div className="space-y-2">
             {task.files.map(file => (
-              <a
+              <div
                 key={file.id}
-                href={file.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-3 rounded-md border border-elevated px-3 py-2 hover:border-slate-400 transition-colors"
+                className="flex items-center gap-3 rounded-md border border-elevated px-3 py-2 hover:border-slate-400 transition-colors group"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-slate-400">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-slate-400 shrink-0">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                   <polyline points="14 2 14 8 20 8" />
                 </svg>
-                <span className="text-sm text-slate-600 flex-1">{file.name}</span>
-                <span className="font-mono text-xs text-slate-400">
+                <a
+                  href={file.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm text-slate-600 flex-1 hover:text-blue-500 truncate"
+                >
+                  {file.name}
+                </a>
+                {file.fileSize !== undefined && (
+                  <span className="font-mono text-xs text-slate-400 shrink-0">
+                    {formatFileSize(file.fileSize)}
+                  </span>
+                )}
+                <span className="font-mono text-xs text-slate-400 shrink-0">
                   {new Date(file.uploadedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                 </span>
-              </a>
+                <button
+                  onClick={() => setShowFileDeleteDialog({ fileId: file.id, fileName: file.name })}
+                  className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 transition-all shrink-0"
+                  title="Delete file"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Delete File Dialog */}
+      {showFileDeleteDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 animate-fadeIn">
+          <div className="w-full max-w-md rounded-md border border-elevated bg-surface shadow-modal p-6 animate-slideUp">
+            <h3 className="mb-2 text-lg font-medium text-slate-700">Delete this file?</h3>
+            <p className="mb-1 text-sm text-slate-500">
+              Are you sure you want to delete <span className="font-medium text-slate-700">{showFileDeleteDialog.fileName}</span>?
+            </p>
+            <p className="mb-4 text-sm text-slate-500">This action cannot be undone.</p>
+            {fileDeleteError && (
+              <p className="mb-3 text-xs font-medium text-red-600">{fileDeleteError}</p>
+            )}
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => { setShowFileDeleteDialog(null); setFileDeleteError(null) }}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteFile}
+                disabled={isDeletingFile}
+                className="rounded-md bg-red-500 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 transition-colors disabled:opacity-50"
+              >
+                {isDeletingFile ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>
           </div>
         </div>
       )}

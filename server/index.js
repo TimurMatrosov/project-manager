@@ -9,6 +9,7 @@ import multer from 'multer';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { createClient } from '@supabase/supabase-js';
+import fs from 'fs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -17,6 +18,7 @@ const app = express();
 const PORT = 3000;
 const FRONTEND_URL = 'http://localhost:5173';
 
+// ─── Supabase Admin Client ────────────────────────────
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -89,10 +91,18 @@ db.exec(`
     task_id TEXT NOT NULL,
     name TEXT NOT NULL,
     url TEXT NOT NULL,
+    file_size INTEGER NOT NULL DEFAULT 0,
     uploaded_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (task_id) REFERENCES tasks(id)
   );
 `);
+
+// Add file_size column if it doesn't exist (for existing databases)
+try {
+  db.exec('ALTER TABLE files ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0');
+} catch (e) {
+  // Column already exists — ignore
+}
 
 // ─── Nodemailer Test Transport ───────────────────────────────
 const testAccount = await nodemailer.createTestAccount();
@@ -147,9 +157,9 @@ if (db.prepare('SELECT COUNT(*) as c FROM users').get().c === 0) {
   insertComment.run('cmt_001', 'tsk_001', 'usr_002', 'Looks great! Can we add more whitespace?');
 
   const insertFile = db.prepare(
-    'INSERT INTO files (id, task_id, name, url) VALUES (?, ?, ?, ?)'
+    'INSERT INTO files (id, task_id, name, url, file_size) VALUES (?, ?, ?, ?, ?)'
   );
-  insertFile.run('fil_001', 'tsk_001', 'homepage-mockup.png', '/uploads/homepage-mockup.png');
+  insertFile.run('fil_001', 'tsk_001', 'homepage-mockup.png', '/uploads/homepage-mockup.png', 204800);
 }
 
 // ─── Helper: resolve assignees for a task ──────────────────
@@ -308,6 +318,12 @@ app.delete('/api/projects/:id', authMiddleware, (req, res) => {
 
   if (taskIds.length > 0) {
     const placeholders = taskIds.map(() => '?').join(',');
+    // Delete files from disk
+    const files = db.prepare(`SELECT * FROM files WHERE task_id IN (${placeholders})`).all(...taskIds.map(t => t.id));
+    for (const file of files) {
+      const filePath = join(__dirname, 'uploads', file.url.replace('/uploads/', ''));
+      try { fs.unlinkSync(filePath); } catch (e) { /* file may not exist */ }
+    }
     db.prepare(`DELETE FROM comments WHERE task_id IN (${placeholders})`).run(...taskIds.map(t => t.id));
     db.prepare(`DELETE FROM files WHERE task_id IN (${placeholders})`).run(...taskIds.map(t => t.id));
     db.prepare(`DELETE FROM task_assignees WHERE task_id IN (${placeholders})`).run(...taskIds.map(t => t.id));
@@ -382,6 +398,7 @@ app.get('/api/tasks/:id', authMiddleware, (req, res) => {
       id: f.id,
       name: f.name,
       url: f.url,
+      fileSize: f.file_size,
       uploadedAt: f.uploaded_at
     }))
   });
@@ -416,6 +433,13 @@ app.delete('/api/tasks/:id', authMiddleware, (req, res) => {
   const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
 
+  // Delete files from disk
+  const files = db.prepare('SELECT * FROM files WHERE task_id = ?').all(req.params.id);
+  for (const file of files) {
+    const filePath = join(__dirname, 'uploads', file.url.replace('/uploads/', ''));
+    try { fs.unlinkSync(filePath); } catch (e) { /* file may not exist */ }
+  }
+
   db.prepare('DELETE FROM task_assignees WHERE task_id = ?').run(req.params.id);
   db.prepare('DELETE FROM comments WHERE task_id = ?').run(req.params.id);
   db.prepare('DELETE FROM files WHERE task_id = ?').run(req.params.id);
@@ -433,6 +457,8 @@ app.post('/api/tasks/:taskId/comments', authMiddleware, (req, res) => {
 });
 
 // ─── Multer Setup for File Uploads ───────────────────────────
+const MAX_TASK_SIZE = 100 * 1024 * 1024; // 100MB total per task
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: join(__dirname, 'uploads'),
@@ -444,13 +470,59 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 }
 })
 
-app.post('/api/tasks/:taskId/files', authMiddleware, upload.single('file'), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'No file uploaded' })
+// ─── Upload files (supports multiple) ────────────────────────
+app.post('/api/tasks/:taskId/files', authMiddleware, upload.array('files', 20), (req, res) => {
+  if (!req.files || req.files.length === 0) return res.status(400).json({ error: 'No files uploaded' })
 
-  const id = `fil_${Date.now()}`
-  const url = `/uploads/${req.file.filename}`
-  db.prepare('INSERT INTO files (id, task_id, name, url) VALUES (?, ?, ?, ?)').run(id, req.params.taskId, req.file.originalname, url)
-  res.status(201).json({ id, task_id: req.params.taskId, name: req.file.originalname, url, uploaded_at: new Date().toISOString() })
+  const files = req.files
+  const taskId = req.params.taskId
+
+  // Check task exists
+  const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId)
+  if (!task) return res.status(404).json({ error: 'Task not found' })
+
+  // Calculate current total size for this task
+  const currentTotal = db.prepare('SELECT COALESCE(SUM(file_size), 0) as total FROM files WHERE task_id = ?').get(taskId).total
+
+  // Calculate new uploads total size
+  const newTotal = files.reduce((sum, f) => sum + f.size, 0)
+
+  if (currentTotal + newTotal > MAX_TASK_SIZE) {
+    // Delete the uploaded files from disk since we're rejecting
+    for (const file of files) {
+      try { fs.unlinkSync(file.path); } catch (e) { /* ignore */ }
+    }
+    const maxMB = MAX_TASK_SIZE / 1024 / 1024
+    const currentMB = Math.round((currentTotal / 1024 / 1024) * 10) / 10
+    return res.status(400).json({
+      error: `Upload would exceed ${maxMB}MB total per task. Current usage: ${currentMB}MB. Please remove some files first.`
+    })
+  }
+
+  const inserted = []
+  const insertFile = db.prepare('INSERT INTO files (id, task_id, name, url, file_size) VALUES (?, ?, ?, ?, ?)')
+
+  for (const file of files) {
+    const id = `fil_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+    const url = `/uploads/${file.filename}`
+    insertFile.run(id, taskId, file.originalname, url, file.size)
+    inserted.push({ id, task_id: taskId, name: file.originalname, url, file_size: file.size, uploaded_at: new Date().toISOString() })
+  }
+
+  res.status(201).json(inserted)
+})
+
+// ─── Delete a single file ────────────────────────────────────
+app.delete('/api/tasks/:taskId/files/:fileId', authMiddleware, (req, res) => {
+  const file = db.prepare('SELECT * FROM files WHERE id = ? AND task_id = ?').get(req.params.fileId, req.params.taskId)
+  if (!file) return res.status(404).json({ error: 'File not found' })
+
+  // Delete from disk
+  const filePath = join(__dirname, 'uploads', file.url.replace('/uploads/', ''))
+  try { fs.unlinkSync(filePath); } catch (e) { /* file may not exist */ }
+
+  db.prepare('DELETE FROM files WHERE id = ?').run(req.params.fileId)
+  res.json({ success: true })
 })
 
 app.use('/uploads', express.static(join(__dirname, 'uploads')))
@@ -460,6 +532,5 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.listen(PORT, () => {
-
   console.log("Backend server running at http://localhost:3000/api");
 });
