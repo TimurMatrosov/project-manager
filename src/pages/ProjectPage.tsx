@@ -25,8 +25,6 @@ export const ProjectPage = () => {
   const navigate = useNavigate()
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showEditProjectModal, setShowEditProjectModal] = useState(false)
-  const [showEditTaskModal, setShowEditTaskModal] = useState(false)
-  const [editingTask, setEditingTask] = useState<string | null>(null)
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null)
   const [dragError, setDragError] = useState<string | null>(null)
 
@@ -58,13 +56,6 @@ export const ProjectPage = () => {
   const [deadlineError, setDeadlineError] = useState<string | null>(null)
   const [uploadTaskFile] = useUploadTaskFileMutation()
   const [assigneeError, setAssigneeError] = useState<string | null>(null)
-
-  // Edit task form state
-  const [editTitle, setEditTitle] = useState('')
-  const [editDescription, setEditDescription] = useState('')
-  const [editDeadline, setEditDeadline] = useState('')
-  const [editAssigneeIds, setEditAssigneeIds] = useState<string[]>([])
-  const [editAssigneeError, setEditAssigneeError] = useState<string | null>(null)
 
   // Edit project form state
   const [editProjectName, setEditProjectName] = useState('')
@@ -144,39 +135,6 @@ export const ProjectPage = () => {
         return
       }
       setter([...currentIds, userId])
-    }
-  }
-
-  const openEditTask = (taskId: string) => {
-    const task = tasks.find(t => t.id === taskId)
-    if (!task) return
-    setEditingTask(taskId)
-    setEditTitle(task.title)
-    setEditDescription(task.description || '')
-    setEditDeadline(task.deadline || '')
-    setEditAssigneeIds(task.assignees?.map(a => a.id) || [])
-    setEditAssigneeError(null)
-    setShowEditTaskModal(true)
-  }
-
-  const handleEditTaskSave = async () => {
-    if (!editingTask) return
-    setEditAssigneeError(null)
-    try {
-      await updateTask({
-        id: editingTask,
-        data: {
-          title: editTitle,
-          description: editDescription,
-          deadline: editDeadline || undefined,
-          assignee_ids: editAssigneeIds,
-        },
-        projectId: id,
-      }).unwrap()
-      setShowEditTaskModal(false)
-      setEditingTask(null)
-    } catch (err: any) {
-      setEditAssigneeError(err?.data?.error || 'Failed to update task')
     }
   }
 
@@ -411,20 +369,6 @@ export const ProjectPage = () => {
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation()
-                                        openEditTask(task.id)
-                                      }}
-                                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-blue-500 transition-opacity"
-                                      title="Edit task"
-                                    >
-                                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-                                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                                      </svg>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation()
                                         setTaskToDelete(task.id)
                                         setShowDeleteDialog(true)
                                       }}
@@ -520,84 +464,6 @@ export const ProjectPage = () => {
                 </button>
                 <button
                   onClick={handleEditProjectSave}
-                  className="btn-primary shadow-elevation"
-                >
-                  Save
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Edit Task Modal ───────────────────── */}
-      {showEditTaskModal && editingTask && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 animate-fadeIn">
-          <div className="w-full max-w-md rounded-md border border-elevated bg-surface shadow-modal p-8 animate-slideUp">
-            <h2 className="mb-6 text-xl font-medium text-slate-700">Edit Task</h2>
-            {editAssigneeError && (
-              <div className="mb-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
-                {editAssigneeError}
-              </div>
-            )}
-            <div className="space-y-5">
-              <div>
-                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Title</label>
-                <input
-                  type="text"
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  className="input"
-                  placeholder="Task title"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Description</label>
-                <textarea
-                  rows={3}
-                  value={editDescription}
-                  onChange={(e) => setEditDescription(e.target.value)}
-                  className="input resize-none"
-                  placeholder="Brief description (optional)"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Assignees ({editAssigneeIds.length}/{MAX_ASSIGNEES})</label>
-                <div className="space-y-1 max-h-40 overflow-y-auto">
-                  {users.map(user => {
-                    const selected = editAssigneeIds.includes(user.id)
-                    return (
-                      <label key={user.id} className="flex items-center gap-2 cursor-pointer rounded px-2 py-1.5 hover:bg-card text-sm text-slate-600">
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          onChange={() => toggleAssignee(user.id, editAssigneeIds, setEditAssigneeIds, setEditAssigneeError)}
-                          className="rounded border-elevated text-blue-500 focus:ring-blue-500"
-                        />
-                        {user.name}
-                      </label>
-                    )
-                  })}
-                </div>
-              </div>
-              <div>
-                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Deadline</label>
-                <input
-                  type="datetime-local"
-                  value={editDeadline}
-                  onChange={(e) => setEditDeadline(e.target.value)}
-                  className="input"
-                />
-              </div>
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  onClick={() => setShowEditTaskModal(false)}
-                  className="btn-secondary"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleEditTaskSave}
                   className="btn-primary shadow-elevation"
                 >
                   Save

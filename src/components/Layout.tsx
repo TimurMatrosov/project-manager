@@ -19,21 +19,6 @@ export const Layout = () => {
             </span>
           </Link>
 
-          {/* Search */}
-          <div className="hidden flex-1 mx-8 max-w-md lg:block">
-            <div className="relative">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="search"
-                placeholder="Search projects…"
-                className="input pl-10 !py-2 text-sm bg-card/50"
-              />
-            </div>
-          </div>
-
           {/* Nav */}
           <nav className="flex items-center gap-3">
             <Link to="/profile" className="flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium text-slate-500 transition-colors hover:bg-card hover:text-slate-700">

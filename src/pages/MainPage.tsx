@@ -15,6 +15,7 @@ export const MainPage = () => {
   const [showModal, setShowModal] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [sortOrder, setSortOrder] = useState<'name' | 'createdAt'>('name')
+  const [searchTerm, setSearchTerm] = useState('')
 
   const { data: projects = [], isLoading } = useGetProjectsQuery()
   const [createProject, { isLoading: isCreating, error: createError }] = useCreateProjectMutation()
@@ -35,6 +36,15 @@ export const MainPage = () => {
     }
   }
 
+  const filterProjects = (projects: any[]) => {
+    if (!searchTerm?.trim()) return projects
+    const term = searchTerm.toLowerCase().trim()
+    return projects.filter(p =>
+      p.name.toLowerCase().includes(term) ||
+      (p.description && p.description.toLowerCase().includes(term))
+    )
+  }
+
   const onAddProject = async (data: CreateProjectFormData) => {
     setFormError(null)
     try {
@@ -51,6 +61,8 @@ export const MainPage = () => {
     if (sortOrder === 'name') return a.name.localeCompare(b.name)
     return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   })
+
+  const filteredProjects = filterProjects(sortedProjects)
 
   return (
     <div className="space-y-6 animate-fadeIn">
@@ -71,6 +83,37 @@ export const MainPage = () => {
         </button>
       </div>
 
+      {/* ── Search Bar ─────────────────────────── */}
+      <div className="flex items-center gap-3 rounded-md border border-elevated bg-surface px-4 py-2.5">
+        <span className="font-mono text-xs font-medium tracking-wider text-slate-400">Search</span>
+        <span className="h-3 w-px bg-elevated" />
+        <div className="relative flex-1">
+          <input
+            type="text"
+            placeholder="Search projects..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="w-full rounded-md border border-elevated bg-surface px-3 py-1.5 text-sm placeholder:text-slate-400 focus:ring-blue-500 focus:outline-none"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => setSearchTerm('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+              title="Clear search"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
+        </div>
+        <span className="font-mono text-xs text-slate-400">
+          {filteredProjects.length} project{filteredProjects.length !== 1 ? 's' : ''}
+        </span>
+      </div>
+
       {/* ── Sort Bar ───────────────────────────── */}
       <div className="flex items-center gap-3 rounded-md border border-elevated bg-surface px-4 py-2.5">
         <span className="font-mono text-xs font-medium tracking-wider text-slate-400">SORT</span>
@@ -83,7 +126,7 @@ export const MainPage = () => {
           <option value="name">Name</option>
           <option value="createdAt">Created Date</option>
         </select>
-        <span className="ml-auto font-mono text-xs text-slate-400">{sortedProjects.length} projects</span>
+        <span className="ml-auto font-mono text-xs text-slate-400">{sortedProjects.length} total</span>
       </div>
 
       {/* ── Project Grid ───────────────────────── */}
@@ -91,21 +134,21 @@ export const MainPage = () => {
         <div className="flex items-center justify-center py-24">
           <div className="h-8 w-8 animate-spin rounded-full border-4 border-elevated border-t-blue-500" />
         </div>
-      ) : sortedProjects.length === 0 ? (
+      ) : filteredProjects.length === 0 ? (
         <EmptyState
           icon={
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-12 w-12">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
           }
-          title="No projects yet"
-          description="Create your first project to get started."
-          actionLabel="New Project"
-          onAction={() => { setShowModal(true); setFormError(null) }}
+          title="No projects match your search"
+          description="Try a different search term or clear the search."
+          actionLabel="Clear Search"
+          onAction={() => setSearchTerm('')}
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {sortedProjects.map(project => (
+          {filteredProjects.map(project => (
             <div
               key={project.id}
               onClick={() => navigate(`/project/${project.id}`)}

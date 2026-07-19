@@ -1,11 +1,12 @@
 import { useState, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { useGetTaskQuery, useUpdateTaskMutation, useDeleteTaskMutation, useUploadTaskFilesMutation, useDeleteTaskFileMutation, getCurrentTaskSize, MAX_TASK_SIZE_BYTES } from '../store/store'
+import { useGetTaskQuery, useUpdateTaskMutation, useDeleteTaskMutation, useUploadTaskFilesMutation, useDeleteTaskFileMutation, useGetUsersQuery, getCurrentTaskSize, MAX_TASK_SIZE_BYTES } from '../store/store'
 import { StatusBadge } from '../components/StatusBadge'
 import { EmptyState } from '../components/EmptyState'
 import type { TaskStatus } from '../types'
 
 const MAX_MB = MAX_TASK_SIZE_BYTES / 1024 / 1024
+const MAX_ASSIGNEES = 5
 
 export const TaskPage = () => {
   const { taskId } = useParams<{ taskId: string }>()
@@ -13,6 +14,7 @@ export const TaskPage = () => {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const { data: task, isLoading } = useGetTaskQuery(taskId!, { skip: !taskId })
+  const { data: users = [] } = useGetUsersQuery()
   const [updateTask] = useUpdateTaskMutation()
   const [deleteTask, { isLoading: deleting }] = useDeleteTaskMutation()
   const [uploadTaskFiles, { isLoading: isUploading }] = useUploadTaskFilesMutation()
@@ -25,6 +27,13 @@ export const TaskPage = () => {
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [showFileDeleteDialog, setShowFileDeleteDialog] = useState<{ fileId: string; fileName: string } | null>(null)
   const [fileDeleteError, setFileDeleteError] = useState<string | null>(null)
+
+  // Inline editing state
+  const [editingDescription, setEditingDescription] = useState(false)
+  const [descriptionDraft, setDescriptionDraft] = useState('')
+  const [showAssigneesModal, setShowAssigneesModal] = useState(false)
+  const [assigneeDraft, setAssigneeDraft] = useState<string[]>([])
+  const [assigneeError, setAssigneeError] = useState<string | null>(null)
 
   const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`
@@ -68,6 +77,86 @@ export const TaskPage = () => {
       setShowFileDeleteDialog(null)
     } catch (err) {
       setFileDeleteError('Failed to delete file')
+    }
+  }
+
+  // Description editing
+  const startEditingDescription = () => {
+    if (!task) return
+    setDescriptionDraft(task.description || '')
+    setEditingDescription(true)
+  }
+
+  const saveDescription = async () => {
+    if (!task) return
+    setEditingDescription(false)
+    if (descriptionDraft === (task.description || '')) return
+    try {
+      await updateTask({ id: task.id, data: { description: descriptionDraft || undefined }, projectId: task.projectId }).unwrap()
+    } catch (err) {
+      // Error handled by RTK Query
+    }
+  }
+
+  const cancelEditingDescription = () => {
+    setEditingDescription(false)
+    setDescriptionDraft('')
+  }
+
+  const handleDescriptionKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') cancelEditingDescription()
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) saveDescription()
+  }
+
+  // Deadline editing
+  const handleDeadlineChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!task) return
+    const value = e.target.value || undefined
+    try {
+      await updateTask({ id: task.id, data: { deadline: value }, projectId: task.projectId }).unwrap()
+    } catch (err) {
+      // Error handled by RTK Query
+    }
+  }
+
+  // Assignee editing
+  const openAssigneesModal = () => {
+    if (!task) return
+    setAssigneeDraft(task.assignees?.map(a => a.id) || [])
+    setAssigneeError(null)
+    setShowAssigneesModal(true)
+  }
+
+  const toggleAssigneeDraft = (userId: string) => {
+    setAssigneeError(null)
+    if (assigneeDraft.includes(userId)) {
+      setAssigneeDraft(prev => prev.filter(id => id !== userId))
+    } else {
+      if (assigneeDraft.length >= MAX_ASSIGNEES) {
+        setAssigneeError(`Maximum ${MAX_ASSIGNEES} assignees per task`)
+        return
+      }
+      setAssigneeDraft(prev => [...prev, userId])
+    }
+  }
+
+  const saveAssignees = async () => {
+    if (!task) return
+    try {
+      await updateTask({ id: task.id, data: { assignee_ids: assigneeDraft }, projectId: task.projectId }).unwrap()
+      setShowAssigneesModal(false)
+    } catch (err: any) {
+      setAssigneeError(err?.data?.error || 'Failed to update assignees')
+    }
+  }
+
+  // Format deadline for date input
+  const formatDeadlineForInput = (deadline: string) => {
+    if (!deadline) return ''
+    try {
+      return new Date(deadline).toISOString().slice(0, 16)
+    } catch {
+      return ''
     }
   }
 
@@ -159,12 +248,48 @@ export const TaskPage = () => {
 
       {/* Task Details */}
       <div className="rounded-md border border-elevated bg-surface p-6 space-y-4">
-        {task.description && (
-          <div>
-            <p className="mb-1.5 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Description</p>
-            <p className="text-sm text-slate-600 leading-relaxed">{task.description}</p>
+        {/* Description */}
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <p className="font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Description</p>
+            {!editingDescription && (
+              <button
+                onClick={startEditingDescription}
+                className="text-slate-400 hover:text-blue-500 transition-colors"
+                title="Edit description"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                </svg>
+              </button>
+            )}
           </div>
-        )}
+          {editingDescription ? (
+            <div className="space-y-2">
+              <textarea
+                value={descriptionDraft}
+                onChange={(e) => setDescriptionDraft(e.target.value)}
+                onKeyDown={handleDescriptionKeyDown}
+                className="input resize-none w-full"
+                rows={3}
+                placeholder="Add a description..."
+                autoFocus
+              />
+              <div className="flex justify-end gap-2">
+                <button onClick={cancelEditingDescription} className="btn-secondary text-xs py-1 px-3">Cancel</button>
+                <button onClick={saveDescription} className="btn-primary text-xs py-1 px-3 shadow-elevation">Save</button>
+              </div>
+            </div>
+          ) : (
+            <p
+              className={`text-sm leading-relaxed cursor-pointer hover:text-blue-500 transition-colors ${task.description ? 'text-slate-600' : 'text-slate-400 italic'}`}
+              onClick={startEditingDescription}
+            >
+              {task.description || 'Click to add a description...'}
+            </p>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-elevated">
           {/* Status selector */}
@@ -183,32 +308,55 @@ export const TaskPage = () => {
           </div>
 
           {/* Deadline */}
-          {task.deadline && (
-            <div>
-              <p className="mb-1.5 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Deadline</p>
-              <p className="font-mono text-sm text-slate-600">
-                {new Date(task.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-              </p>
-            </div>
-          )}
+          <div>
+            <label htmlFor="deadline" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Deadline</label>
+            <input
+              id="deadline"
+              type="datetime-local"
+              value={formatDeadlineForInput(task.deadline || '')}
+              onChange={handleDeadlineChange}
+              className="input"
+            />
+          </div>
+        </div>
 
-          {/* Assignees */}
-          {task.assignees && task.assignees.length > 0 && (
-            <div>
-              <p className="mb-1.5 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
-                Assignees ({task.assignees.length})
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {task.assignees.map(assignee => (
-                  <div key={assignee.id} className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-medium text-blue-700">
-                      {assignee.name?.charAt(0)?.toUpperCase()}
-                    </span>
-                    <span className="text-sm text-slate-600">{assignee.name}</span>
-                  </div>
-                ))}
-              </div>
+        {/* Assignees */}
+        <div className="pt-4 border-t border-elevated">
+          <div className="flex items-center justify-between mb-1.5">
+            <p className="font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
+              Assignees {task.assignees && task.assignees.length > 0 ? `(${task.assignees.length})` : ''}
+            </p>
+            <button
+              onClick={openAssigneesModal}
+              className="text-slate-400 hover:text-blue-500 transition-colors"
+              title="Edit assignees"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                <circle cx="8.5" cy="7" r="4" />
+                <line x1="20" y1="8" x2="20" y2="14" />
+                <line x1="23" y1="11" x2="17" y2="11" />
+              </svg>
+            </button>
+          </div>
+          {task.assignees && task.assignees.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {task.assignees.map(assignee => (
+                <div key={assignee.id} className="flex items-center gap-2 rounded-md border border-elevated px-2.5 py-1.5">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-medium text-blue-700">
+                    {assignee.name?.charAt(0)?.toUpperCase()}
+                  </span>
+                  <span className="text-sm text-slate-600">{assignee.name}</span>
+                </div>
+              ))}
             </div>
+          ) : (
+            <p
+              className="text-sm text-slate-400 italic cursor-pointer hover:text-blue-500 transition-colors"
+              onClick={openAssigneesModal}
+            >
+              Click to add assignees...
+            </p>
           )}
         </div>
       </div>
@@ -323,6 +471,49 @@ export const TaskPage = () => {
           </div>
         )}
       </div>
+
+      {/* Assignees Modal */}
+      {showAssigneesModal && task && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 animate-fadeIn">
+          <div className="w-full max-w-md rounded-md border border-elevated bg-surface shadow-modal p-8 animate-slideUp">
+            <h2 className="mb-2 text-xl font-medium text-slate-700">Edit Assignees</h2>
+            <p className="mb-1 text-xs text-slate-400">{assigneeDraft.length}/{MAX_ASSIGNEES} selected</p>
+            {assigneeError && (
+              <p className="mb-3 text-xs font-medium text-red-600">{assigneeError}</p>
+            )}
+            <div className="space-y-1 max-h-60 overflow-y-auto my-4">
+              {users.map(user => {
+                const selected = assigneeDraft.includes(user.id)
+                return (
+                  <label key={user.id} className="flex items-center gap-2 cursor-pointer rounded px-2 py-1.5 hover:bg-card text-sm text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => toggleAssigneeDraft(user.id)}
+                      className="rounded border-elevated text-blue-500 focus:ring-blue-500"
+                    />
+                    {user.name}
+                  </label>
+                )
+              })}
+            </div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                onClick={() => setShowAssigneesModal(false)}
+                className="btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveAssignees}
+                className="btn-primary shadow-elevation"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete File Dialog */}
       {showFileDeleteDialog && (
