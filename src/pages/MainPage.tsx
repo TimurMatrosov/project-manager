@@ -7,6 +7,7 @@ import { EmptyState } from '../components/EmptyState'
 interface CreateProjectFormData {
   name: string
   description: string
+  deadline: string
 }
 
 export const MainPage = () => {
@@ -26,10 +27,18 @@ export const MainPage = () => {
 
   const displayError = formError || (createError as any)?.data?.error || null
 
+  const formatDate = (dateStr: string) => {
+    try {
+      return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).toUpperCase()
+    } catch {
+      return ''
+    }
+  }
+
   const onAddProject = async (data: CreateProjectFormData) => {
     setFormError(null)
     try {
-      await createProject({ name: data.name, description: data.description }).unwrap()
+      await createProject({ name: data.name, description: data.description, deadline: data.deadline || undefined }).unwrap()
       reset()
       setShowModal(false)
     } catch (err: any) {
@@ -106,7 +115,7 @@ export const MainPage = () => {
               <div className="mb-4 flex items-center justify-between">
                 <div className="h-px w-10 bg-blue-500 transition-all duration-200 group-hover:w-16" />
                 <span className="font-mono text-[10px] font-medium tracking-wider text-slate-400 uppercase">
-                  {new Date(project.createdAt).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }).toUpperCase()}
+                  {formatDate(project.createdAt)}
                 </span>
               </div>
 
@@ -116,7 +125,27 @@ export const MainPage = () => {
               <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-slate-500">
                 {project.description || '—'}
               </p>
-              <div className="mt-5 flex items-center justify-between border-t border-elevated pt-4">
+
+              {/* Deadline row */}
+              <div className="mt-3 flex items-center gap-1.5">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 text-slate-400">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                  <line x1="16" y1="2" x2="16" y2="6" />
+                  <line x1="8" y1="2" x2="8" y2="6" />
+                  <line x1="3" y1="10" x2="21" y2="10" />
+                </svg>
+                <span className={`font-mono text-[10px] font-medium tracking-wider uppercase ${
+                  project.deadline
+                    ? 'text-slate-400'
+                    : 'text-slate-300 italic'
+                }`}>
+                  {project.deadline
+                    ? `Due ${new Date(project.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`
+                    : 'No deadline'}
+                </span>
+              </div>
+
+              <div className="mt-4 flex items-center justify-between border-t border-elevated pt-4">
                 <span className="font-mono text-xs font-medium tracking-wide text-slate-400">
                   {String(project.task_count ?? 0).padStart(2, '0')} tasks
                 </span>
@@ -212,6 +241,16 @@ export const MainPage = () => {
                   className="input resize-none"
                   placeholder="Brief description (optional)"
                 />
+              </div>
+              <div>
+                <label htmlFor="projectDeadline" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Deadline</label>
+                <input
+                  id="projectDeadline"
+                  type="date"
+                  {...register('deadline')}
+                  className="input"
+                />
+                <p className="mt-1 text-xs text-slate-400">Optional — set a due date for this project</p>
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button

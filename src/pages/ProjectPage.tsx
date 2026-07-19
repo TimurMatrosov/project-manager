@@ -69,6 +69,7 @@ export const ProjectPage = () => {
   // Edit project form state
   const [editProjectName, setEditProjectName] = useState('')
   const [editProjectDescription, setEditProjectDescription] = useState('')
+  const [editProjectDeadline, setEditProjectDeadline] = useState('')
   const [editProjectError, setEditProjectError] = useState<string | null>(null)
 
   // File upload state
@@ -183,6 +184,7 @@ export const ProjectPage = () => {
     if (!project) return
     setEditProjectName(project.name)
     setEditProjectDescription(project.description || '')
+    setEditProjectDeadline(project.deadline || '')
     setEditProjectError(null)
     setShowEditProjectModal(true)
   }
@@ -195,6 +197,7 @@ export const ProjectPage = () => {
         id,
         name: editProjectName,
         description: editProjectDescription,
+        deadline: editProjectDeadline || undefined,
       }).unwrap()
       setShowEditProjectModal(false)
     } catch (err: any) {
@@ -497,6 +500,16 @@ export const ProjectPage = () => {
                   className="input resize-none"
                   placeholder="Brief description (optional)"
                 />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Deadline</label>
+                <input
+                  type="date"
+                  value={editProjectDeadline}
+                  onChange={(e) => setEditProjectDeadline(e.target.value)}
+                  className="input"
+                />
+                <p className="mt-1 text-xs text-slate-400">Optional — set a due date for this project</p>
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button

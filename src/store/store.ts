@@ -86,7 +86,7 @@ export const projectApi = createApi({
       providesTags: ['Project'],
     }),
 
-    createProject: build.mutation<Project, { name: string; description?: string }>({
+    createProject: build.mutation<Project, { name: string; description?: string; deadline?: string }>({
       query: (body) => ({
         url: '/projects',
         method: 'POST',
@@ -95,7 +95,7 @@ export const projectApi = createApi({
       invalidatesTags: ['Project'],
     }),
 
-    updateProject: build.mutation<Project, { id: string; name?: string; description?: string }>({
+    updateProject: build.mutation<Project, { id: string; name?: string; description?: string; deadline?: string }>({
       query: ({ id, ...body }) => ({
         url: `/projects/${id}`,
         method: 'PATCH',

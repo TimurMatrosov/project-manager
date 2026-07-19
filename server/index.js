@@ -54,6 +54,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     description TEXT,
+    deadline TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -97,6 +98,13 @@ db.exec(`
   );
 `);
 
+// Add deadline column if it doesn't exist (for existing databases)
+try {
+  db.exec('ALTER TABLE projects ADD COLUMN deadline TEXT');
+} catch (e) {
+  // Column already exists — ignore
+}
+
 // Add file_size column if it doesn't exist (for existing databases)
 try {
   db.exec('ALTER TABLE files ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0');
@@ -134,10 +142,10 @@ if (db.prepare('SELECT COUNT(*) as c FROM users').get().c === 0) {
   sampleUsers.forEach(u => insertUser.run(...u));
 
   const insertProject = db.prepare(
-    'INSERT INTO projects (id, name, description) VALUES (?, ?, ?)'
+    'INSERT INTO projects (id, name, description, deadline) VALUES (?, ?, ?, ?)'
   );
-  insertProject.run('prj_001', 'Website Redesign', 'Redesign the company website with modern UI/UX');
-  insertProject.run('prj_002', 'Mobile App v2', 'Build mobile application version 2.0');
+  insertProject.run('prj_001', 'Website Redesign', 'Redesign the company website with modern UI/UX', '2026-08-20');
+  insertProject.run('prj_002', 'Mobile App v2', 'Build mobile application version 2.0', null);
 
   const insertTask = db.prepare(
     'INSERT INTO tasks (id, project_id, title, description, status, deadline) VALUES (?, ?, ?, ?, ?, ?)'
@@ -254,7 +262,7 @@ app.get('/api/users/:id/tasks', authMiddleware, (req, res) => {
 // ─── Projects ───────────────────────────────────────────────
 app.get('/api/projects', authMiddleware, (_req, res) => {
   const projects = db.prepare(`
-    SELECT p.*, COUNT(t.id) as task_count
+    SELECT p.id, p.name, p.description, p.deadline, p.created_at as createdAt, COUNT(t.id) as task_count
     FROM projects p
     LEFT JOIN tasks t ON t.project_id = p.id
     GROUP BY p.id
@@ -263,25 +271,25 @@ app.get('/api/projects', authMiddleware, (_req, res) => {
 });
 
 app.post('/api/projects', authMiddleware, (req, res) => {
-  const { name, description } = req.body;
+  const { name, description, deadline } = req.body;
   if (!name) return res.status(400).json({ error: 'Project name is required' });
   const id = `prj_${Date.now()}`;
-  db.prepare('INSERT INTO projects (id, name, description) VALUES (?, ?, ?)').run(id, name, description || '');
-  res.status(201).json({ id, name, description: description || '' });
+  db.prepare('INSERT INTO projects (id, name, description, deadline) VALUES (?, ?, ?, ?)').run(id, name, description || '', deadline || null);
+  res.status(201).json({ id, name, description: description || '', deadline: deadline || null, createdAt: new Date().toISOString() });
 });
 
 app.patch('/api/projects/:id', authMiddleware, (req, res) => {
-  const { name, description } = req.body;
+  const { name, description, deadline } = req.body;
   const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found' });
-  db.prepare('UPDATE projects SET name = COALESCE(?, name), description = COALESCE(?, description) WHERE id = ?')
-    .run(name ?? null, description ?? null, req.params.id);
-  const updated = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
+  db.prepare('UPDATE projects SET name = COALESCE(?, name), description = COALESCE(?, description), deadline = COALESCE(?, deadline) WHERE id = ?')
+    .run(name ?? null, description ?? null, deadline ?? null, req.params.id);
+  const updated = db.prepare('SELECT p.id, p.name, p.description, p.deadline, p.created_at as createdAt FROM projects p WHERE p.id = ?').get(req.params.id);
   res.json(updated);
 });
 
 app.get('/api/projects/:id', authMiddleware, (req, res) => {
-  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
+  const project = db.prepare('SELECT p.id, p.name, p.description, p.deadline, p.created_at as createdAt FROM projects p WHERE p.id = ?').get(req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found' });
 
   const tasks = db.prepare('SELECT * FROM tasks WHERE project_id = ?').all(req.params.id);

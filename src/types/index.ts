@@ -3,6 +3,7 @@ export interface Project {
   id: string
   name: string
   description: string
+  deadline?: string
   createdAt: string
   task_count: number
   tasks: Task[]
