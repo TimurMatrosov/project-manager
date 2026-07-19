@@ -118,7 +118,7 @@ export const MainPage = () => {
               </p>
               <div className="mt-5 flex items-center justify-between border-t border-elevated pt-4">
                 <span className="font-mono text-xs font-medium tracking-wide text-slate-400">
-                  {String(project.tasks?.length ?? 0).padStart(2, '0')} tasks
+                  {String(project.task_count ?? 0).padStart(2, '0')} tasks
                 </span>
                 <div className="flex items-center gap-2">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4 text-slate-400 transition-all duration-200 group-hover:translate-x-1 group-hover:text-blue-500">

@@ -31,7 +31,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onClick }) => {
         </p>
       )}
 
-      <div className="flex items-center gap-3 text-xs text-slate-400 mt-auto pt-2 border-t border-elevated">
+      <div className="flex items-center gap-3 text-xs text-slate-400 mt-auto pt-2 border-t border-elevated flex-wrap">
         {task.deadline && (
           <span className="font-mono flex items-center gap-1">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3">
@@ -43,15 +43,18 @@ export const TaskCard: React.FC<TaskCardProps> = ({ task, onClick }) => {
             {formatDate(task.deadline)}
           </span>
         )}
-        {task.assignee && (
-          <span className="flex items-center gap-1">
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 text-[10px] font-medium text-blue-700">
-              {task.assignee.name?.charAt(0)?.toUpperCase()}
-            </span>
-            {task.assignee.name}
-          </span>
+        {task.assignees && task.assignees.length > 0 && (
+          <div className="flex items-center gap-1 flex-wrap">
+            {task.assignees.map(assignee => (
+              <span key={assignee.id} className="flex items-center gap-1" title={assignee.name}>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 text-[10px] font-medium text-blue-700">
+                  {assignee.name?.charAt(0)?.toUpperCase()}
+                </span>
+              </span>
+            ))}
+          </div>
         )}
-        {task.comments.length > 0 && (
+        {task.comments && task.comments.length > 0 && (
           <span className="font-mono ml-auto">
             {task.comments.length} comment{task.comments.length !== 1 ? 's' : ''}
           </span>

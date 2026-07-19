@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSelector } from 'react-redux'
 import { supabase } from '../lib/supabaseClient'
-import { useUpdateProfileMutation, useChangePasswordMutation, RootState } from '../store/store'
+import { useUpdateProfileMutation, useChangePasswordMutation, useGetUsersQuery, useGetUserTasksQuery, RootState } from '../store/store'
+import { StatusBadge } from '../components/StatusBadge'
 
 export const ProfilePage = () => {
   const navigate = useNavigate()
@@ -13,9 +14,17 @@ export const ProfilePage = () => {
   const [changePassword, { isLoading: isChangingPassword }] = useChangePasswordMutation()
   const [isEditing, setIsEditing] = useState(false)
 
+  const { data: users = [] } = useGetUsersQuery()
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
+  const { data: userTasksData, isLoading: loadingTasks } = useGetUserTasksQuery(selectedUserId!, { skip: !selectedUserId })
+
+  // Filter to only users who are assigned to at least one task
+  // We fetch tasks for each user on demand when they click
+  // For the list, we show all users (they may or may not have tasks)
+  const assignees = users
+
   const handleLogout = async () => {
     await supabase.auth.signOut()
-    // AuthInitializer's onAuthStateChange will dispatch clearSession
     navigate('/login')
   }
 
@@ -146,6 +155,61 @@ export const ProfilePage = () => {
             {isChangingPassword ? 'Changing…' : 'Change Password'}
           </button>
         </form>
+      </div>
+
+      {/* ── Assignees Section ───────────────────── */}
+      <div className="rounded-md border border-elevated bg-surface p-6">
+        <h2 className="mb-4 text-sm font-semibold text-slate-700">Team Assignees</h2>
+        <p className="mb-4 text-xs text-slate-500">Click a user to see all tasks assigned to them.</p>
+        <div className="space-y-1">
+          {assignees.map(u => (
+            <div key={u.id}>
+              <button
+                onClick={() => setSelectedUserId(selectedUserId === u.id ? null : u.id)}
+                className={`w-full flex items-center gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors ${
+                  selectedUserId === u.id
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'text-slate-600 hover:bg-card hover:text-slate-700'
+                }`}
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-100 text-xs font-medium text-blue-700 shrink-0">
+                  {u.name?.charAt(0)?.toUpperCase()}
+                </span>
+                <span className="font-medium">{u.name}</span>
+                <span className="text-xs text-slate-400 ml-auto">{u.email}</span>
+              </button>
+
+              {/* Tasks for this user */}
+              {selectedUserId === u.id && (
+                <div className="ml-10 mt-2 mb-2 space-y-1">
+                  {loadingTasks ? (
+                    <div className="flex items-center gap-2 py-2 text-xs text-slate-400">
+                      <div className="h-3 w-3 animate-spin rounded-full border-2 border-elevated border-t-blue-500" />
+                      Loading tasks...
+                    </div>
+                  ) : userTasksData?.tasks && userTasksData.tasks.length > 0 ? (
+                    userTasksData.tasks.map(task => (
+                      <div
+                        key={task.id}
+                        onClick={() => navigate(`/project/${task.project_id}/task/${task.id}`)}
+                        className="flex items-center gap-3 rounded-md px-3 py-2 text-sm text-slate-600 hover:bg-card cursor-pointer transition-colors"
+                      >
+                        <span className="font-medium text-slate-700 flex-1 truncate">{task.title}</span>
+                        <span className="text-xs text-slate-400 truncate max-w-[120px]">{task.project_name}</span>
+                        <StatusBadge status={task.status} />
+                      </div>
+                    ))
+                  ) : (
+                    <p className="py-2 text-xs text-slate-400 italic">No tasks assigned to this user.</p>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          {assignees.length === 0 && (
+            <p className="py-4 text-sm text-slate-500 text-center">No users found.</p>
+          )}
+        </div>
       </div>
 
       {/* Logout */}

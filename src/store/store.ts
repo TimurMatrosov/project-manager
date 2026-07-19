@@ -3,7 +3,7 @@ import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
 import type { Comment, File as ApiFile, Project, Task, User } from '../types'
 import { supabase } from '../lib/supabaseClient'
 
-// ─── Auth Slice (Supabase-based) ─────────────────────────────
+// ─── Auth Slice ─────────────────────────────────────────────
 interface AuthState {
   session: {
     access_token: string
@@ -38,7 +38,6 @@ export const { setSession, clearSession } = authSlice.actions
 const baseQuery = fetchBaseQuery({
   baseUrl: '/api',
   prepareHeaders: async (headers) => {
-    // Get the current Supabase access token
     const { data } = await supabase.auth.getSession()
     const token = data.session?.access_token
     if (token && !headers.has('authorization')) {
@@ -48,23 +47,21 @@ const baseQuery = fetchBaseQuery({
   },
 })
 
-/**
- * Wraps the base query with automatic 401 handling.
- *
- * When any API call returns a 401 response, we sign out from Supabase
- * (which triggers onAuthStateChange → clearSession in Redux) and
- * redirect to /login.
- */
 const baseQueryWithReauth: typeof baseQuery = async (args, api, extraOptions) => {
   const result = await baseQuery(args, api, extraOptions)
 
   if (result.error && 'status' in result.error && result.error.status === 401) {
-    // Sign out from Supabase — onAuthStateChange will dispatch clearSession
     await supabase.auth.signOut()
     window.location.href = '/login'
   }
 
   return result
+}
+
+// ─── Response types for user tasks ────────────────────────────
+interface UserTasksResponse {
+  user: User
+  tasks: (Task & { project_name: string; project_id: string })[]
 }
 
 // ─── Project API ─────────────────────────────────────────────
@@ -83,6 +80,15 @@ export const projectApi = createApi({
       query: (body) => ({
         url: '/projects',
         method: 'POST',
+        body,
+      }),
+      invalidatesTags: ['Project'],
+    }),
+
+    updateProject: build.mutation<Project, { id: string; name?: string; description?: string }>({
+      query: ({ id, ...body }) => ({
+        url: `/projects/${id}`,
+        method: 'PATCH',
         body,
       }),
       invalidatesTags: ['Project'],
@@ -107,7 +113,7 @@ export const projectApi = createApi({
     // ── Tasks ─────────────────────────────────────────────────
     createTask: build.mutation<
       Task,
-      { projectId: string; title: string; description?: string; status?: Task['status']; assigneeId?: string; deadline?: string }
+      { projectId: string; title: string; description?: string; status?: Task['status']; assignee_ids?: string[]; deadline?: string }
     >({
       query: (body) => ({
         url: '/tasks',
@@ -117,18 +123,24 @@ export const projectApi = createApi({
           title: body.title,
           description: body.description,
           status: body.status || 'To Do',
-          assignee_id: body.assigneeId ?? null,
+          assignee_ids: body.assignee_ids ?? [],
           deadline: body.deadline ?? null,
         },
       }),
       invalidatesTags: ['Project'],
     }),
 
-    updateTask: build.mutation<Task, { id: string; data: Partial<Task>; projectId?: string }>({
+    updateTask: build.mutation<Task, { id: string; data: Partial<Task> & { assignee_ids?: string[] }; projectId?: string }>({
       query: ({ id, data }) => ({
         url: `/tasks/${id}`,
         method: 'PUT',
-        body: data,
+        body: {
+          title: data.title,
+          description: data.description,
+          status: data.status,
+          assignee_ids: data.assignee_ids,
+          deadline: data.deadline,
+        },
       }),
       invalidatesTags: (_result, _error, { id, projectId }) => [
         { type: 'Task' as const, id },
@@ -149,7 +161,7 @@ export const projectApi = createApi({
       providesTags: (_result, _error, id) => [{ type: 'Task' as const, id }],
     }),
 
-    // ── Users (for assignee list) ─────────────────────────────
+    // ── Users ─────────────────────────────────────────────────
     getUsers: build.query<User[], void>({
       query: () => '/users',
       providesTags: ['User'],
@@ -158,6 +170,11 @@ export const projectApi = createApi({
     getUser: build.query<User, string>({
       query: (id) => `/users/${id}`,
       providesTags: (_result, _error, id) => [{ type: 'User' as const, id }],
+    }),
+
+    getUserTasks: build.query<UserTasksResponse, string>({
+      query: (id) => `/users/${id}/tasks`,
+      providesTags: (_result, _error, id) => [{ type: 'User' as const, id }, 'Task'],
     }),
 
     updateProfile: build.mutation<User, { name?: string; avatar?: string }>({
@@ -181,7 +198,7 @@ export const projectApi = createApi({
       ],
     }),
 
-    // ── Task Files (multipart) ────────────────────────────────
+    // ── Task Files ────────────────────────────────────────────
     addTaskFile: build.mutation<ApiFile, { taskId: string; file: File }>({
       query: ({ taskId, file }) => {
         const formData = new FormData()
@@ -217,6 +234,7 @@ export const projectApi = createApi({
 export const {
   useGetProjectsQuery,
   useCreateProjectMutation,
+  useUpdateProjectMutation,
   useDeleteProjectMutation,
   useGetProjectQuery,
   useCreateTaskMutation,
@@ -225,6 +243,7 @@ export const {
   useGetTaskQuery,
   useGetUsersQuery,
   useGetUserQuery,
+  useGetUserTasksQuery,
   useUpdateProfileMutation,
   useChangePasswordMutation,
   useAddTaskCommentMutation,

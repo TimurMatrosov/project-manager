@@ -17,14 +17,6 @@ const app = express();
 const PORT = 3000;
 const FRONTEND_URL = 'http://localhost:5173';
 
-// ─── Supabase Admin Client (for JWT verification) ────────────
-// Uses the service_role key (NOT the anon key) because this server
-// needs to call supabase.auth.getUser(token) to verify JWTs sent
-// by the frontend. The anon key would also work for getUser(), but
-// the service_role key is the standard choice for server-side
-// verification — it is not affected by RLS policies and will
-// continue to work even if anon permissions are restricted.
-// IMPORTANT: Never expose the service_role key to the client.
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -69,11 +61,17 @@ db.exec(`
     title TEXT NOT NULL,
     description TEXT,
     status TEXT NOT NULL DEFAULT 'To Do',
-    assignee_id TEXT,
     deadline TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (project_id) REFERENCES projects(id),
-    FOREIGN KEY (assignee_id) REFERENCES users(id)
+    FOREIGN KEY (project_id) REFERENCES projects(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS task_assignees (
+    task_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    PRIMARY KEY (task_id, user_id),
+    FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id)
   );
 
   CREATE TABLE IF NOT EXISTS comments (
@@ -132,11 +130,16 @@ if (db.prepare('SELECT COUNT(*) as c FROM users').get().c === 0) {
   insertProject.run('prj_002', 'Mobile App v2', 'Build mobile application version 2.0');
 
   const insertTask = db.prepare(
-    'INSERT INTO tasks (id, project_id, title, description, status, assignee_id, deadline) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO tasks (id, project_id, title, description, status, deadline) VALUES (?, ?, ?, ?, ?, ?)'
   );
-  insertTask.run('tsk_001', 'prj_001', 'Design homepage layout', 'Create Figma mockup for the new homepage', 'In Progress', 'usr_001', '2026-08-01');
-  insertTask.run('tsk_002', 'prj_001', 'Implement responsive grid', 'Build CSS grid system for all pages', 'To Do', 'usr_002', null);
-  insertTask.run('tsk_003', 'prj_002', 'Set up project structure', 'Initialize React Native project with navigation', 'Done', 'usr_003', '2026-07-10');
+  insertTask.run('tsk_001', 'prj_001', 'Design homepage layout', 'Create Figma mockup for the new homepage', 'In Progress', '2026-08-01');
+  insertTask.run('tsk_002', 'prj_001', 'Implement responsive grid', 'Build CSS grid system for all pages', 'To Do', null);
+  insertTask.run('tsk_003', 'prj_002', 'Set up project structure', 'Initialize React Native project with navigation', 'Done', '2026-07-10');
+
+  const insertAssignee = db.prepare('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)');
+  insertAssignee.run('tsk_001', 'usr_001');
+  insertAssignee.run('tsk_002', 'usr_002');
+  insertAssignee.run('tsk_003', 'usr_003');
 
   const insertComment = db.prepare(
     'INSERT INTO comments (id, task_id, user_id, text) VALUES (?, ?, ?, ?)'
@@ -149,11 +152,14 @@ if (db.prepare('SELECT COUNT(*) as c FROM users').get().c === 0) {
   insertFile.run('fil_001', 'tsk_001', 'homepage-mockup.png', '/uploads/homepage-mockup.png');
 }
 
-// ─── Helper: join with users (for assignee data) ──────────
-function getTaskWithAssignee(row) {
-  if (!row.assignee_id) return row;
-  const user = db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(row.assignee_id);
-  return { ...row, assignee: user || null };
+// ─── Helper: resolve assignees for a task ──────────────────
+function getAssigneesForTask(taskId) {
+  return db.prepare(`
+    SELECT u.id, u.name, u.email, u.avatar
+    FROM task_assignees ta
+    JOIN users u ON u.id = ta.user_id
+    WHERE ta.task_id = ?
+  `).all(taskId);
 }
 
 // ─── Middleware: verify Supabase JWT ─────────────────────────
@@ -163,7 +169,7 @@ async function authMiddleware(req, res, next) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  const token = authHeader.slice(7); // Remove "Bearer " prefix
+  const token = authHeader.slice(7);
 
   try {
     const { data: { user }, error } = await supabase.auth.getUser(token);
@@ -188,10 +194,8 @@ app.get('/api/users', authMiddleware, (_req, res) => {
 });
 
 app.get('/api/users/me', authMiddleware, (req, res) => {
-  // Look up the user in our local DB by Supabase user ID
   let user = db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(req.user.id);
   if (!user) {
-    // If the user doesn't exist in our local DB yet, create them
     db.prepare('INSERT INTO users (id, name, email) VALUES (?, ?, ?)').run(
       req.user.id, req.user.name, req.user.email
     );
@@ -219,9 +223,32 @@ app.patch('/api/users/me/password', authMiddleware, (req, res) => {
   res.json({ message: 'Password updated successfully' })
 })
 
+// ─── Get tasks assigned to a specific user ─────────────────
+app.get('/api/users/:id/tasks', authMiddleware, (req, res) => {
+  const userId = req.params.id;
+  const user = db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(userId);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  const tasks = db.prepare(`
+    SELECT t.*, p.name as project_name, p.id as project_id
+    FROM tasks t
+    JOIN task_assignees ta ON ta.task_id = t.id
+    JOIN projects p ON p.id = t.project_id
+    WHERE ta.user_id = ?
+    ORDER BY t.created_at DESC
+  `).all(userId);
+
+  res.json({ user, tasks });
+});
+
 // ─── Projects ───────────────────────────────────────────────
 app.get('/api/projects', authMiddleware, (_req, res) => {
-  const projects = db.prepare('SELECT * FROM projects').all();
+  const projects = db.prepare(`
+    SELECT p.*, COUNT(t.id) as task_count
+    FROM projects p
+    LEFT JOIN tasks t ON t.project_id = p.id
+    GROUP BY p.id
+  `).all();
   res.json(projects);
 });
 
@@ -233,14 +260,26 @@ app.post('/api/projects', authMiddleware, (req, res) => {
   res.status(201).json({ id, name, description: description || '' });
 });
 
+app.patch('/api/projects/:id', authMiddleware, (req, res) => {
+  const { name, description } = req.body;
+  const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
+  if (!project) return res.status(404).json({ error: 'Project not found' });
+  db.prepare('UPDATE projects SET name = COALESCE(?, name), description = COALESCE(?, description) WHERE id = ?')
+    .run(name ?? null, description ?? null, req.params.id);
+  const updated = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
+  res.json(updated);
+});
+
 app.get('/api/projects/:id', authMiddleware, (req, res) => {
   const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found' });
 
   const tasks = db.prepare('SELECT * FROM tasks WHERE project_id = ?').all(req.params.id);
-  const taskWithAssignee = tasks.map(t => getTaskWithAssignee(t));
+  const tasksWithAssignees = tasks.map(t => {
+    const assignees = getAssigneesForTask(t.id);
+    return { ...t, assignees };
+  });
 
-  // Collect comments and files for all tasks in this project
   const taskIds = tasks.map(t => t.id);
   let taskComments = [];
   if (taskIds.length > 0) {
@@ -258,27 +297,23 @@ app.get('/api/projects/:id', authMiddleware, (req, res) => {
     taskFiles = db.prepare(`SELECT * FROM files WHERE task_id IN (${placeholders})`).all(...taskIds);
   }
 
-  res.json({ ...project, tasks: taskWithAssignee, comments: taskComments, files: taskFiles });
+  res.json({ ...project, tasks: tasksWithAssignees, comments: taskComments, files: taskFiles });
 });
 
 app.delete('/api/projects/:id', authMiddleware, (req, res) => {
   const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found' });
-  
-  // Get task IDs first
+
   const taskIds = db.prepare('SELECT id FROM tasks WHERE project_id = ?').all(req.params.id);
-  
-  // Delete comments and files for all tasks in this project
+
   if (taskIds.length > 0) {
     const placeholders = taskIds.map(() => '?').join(',');
     db.prepare(`DELETE FROM comments WHERE task_id IN (${placeholders})`).run(...taskIds.map(t => t.id));
     db.prepare(`DELETE FROM files WHERE task_id IN (${placeholders})`).run(...taskIds.map(t => t.id));
+    db.prepare(`DELETE FROM task_assignees WHERE task_id IN (${placeholders})`).run(...taskIds.map(t => t.id));
   }
-  
-  // Delete all tasks in this project
+
   db.prepare('DELETE FROM tasks WHERE project_id = ?').run(req.params.id);
-  
-  // Delete the project
   db.prepare('DELETE FROM projects WHERE id = ?').run(req.params.id);
   res.json({ success: true });
 });
@@ -286,26 +321,39 @@ app.delete('/api/projects/:id', authMiddleware, (req, res) => {
 // ─── Tasks ──────────────────────────────────────────────────
 app.get('/api/tasks', authMiddleware, (_req, res) => {
   const tasks = db.prepare('SELECT * FROM tasks').all();
-  res.json(tasks.map(t => getTaskWithAssignee(t)));
+  res.json(tasks.map(t => ({ ...t, assignees: getAssigneesForTask(t.id) })));
 });
 
 app.post('/api/tasks', authMiddleware, (req, res) => {
-  const { project_id, title, description, status, assignee_id, deadline } = req.body;
+  const { project_id, title, description, status, assignee_ids, deadline } = req.body;
   if (!project_id || !title) return res.status(400).json({ error: 'project_id and title are required' });
+
+  if (assignee_ids && assignee_ids.length > 5) {
+    return res.status(400).json({ error: 'A task can have at most 5 assignees' });
+  }
+
   const id = `tsk_${Date.now()}`;
-  db.prepare('INSERT INTO tasks (id, project_id, title, description, status, assignee_id, deadline) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    id, project_id, title, description || '', status || 'To Do', assignee_id || null, deadline || null
+  db.prepare('INSERT INTO tasks (id, project_id, title, description, status, deadline) VALUES (?, ?, ?, ?, ?, ?)').run(
+    id, project_id, title, description || '', status || 'To Do', deadline || null
   );
-  res.status(201).json({ id, project_id, title, description, status: status || 'To Do', assignee_id, deadline });
+
+  if (assignee_ids && assignee_ids.length > 0) {
+    const insertAssignee = db.prepare('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)');
+    for (const userId of assignee_ids) {
+      insertAssignee.run(id, userId);
+    }
+  }
+
+  const created = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+  res.status(201).json({ ...created, assignees: getAssigneesForTask(id) });
 });
 
 app.get('/api/tasks/:id', authMiddleware, (req, res) => {
   const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
 
-  const assignee = task.assignee_id 
-    ? db.prepare('SELECT id, name, email, avatar FROM users WHERE id = ?').get(task.assignee_id)
-    : null;
+  const assignees = getAssigneesForTask(task.id);
+  const project = db.prepare('SELECT name FROM projects WHERE id = ?').get(task.project_id);
 
   const comments = db.prepare(`
     SELECT c.*, u.name as author_name, u.avatar as author_avatar
@@ -318,11 +366,12 @@ app.get('/api/tasks/:id', authMiddleware, (req, res) => {
   res.json({
     id: task.id,
     projectId: task.project_id,
+    projectName: project?.name,
     title: task.title,
     description: task.description,
     status: task.status,
     deadline: task.deadline,
-    assignee: assignee ? { id: assignee.id, name: assignee.name, email: assignee.email, avatar: assignee.avatar } : null,
+    assignees,
     comments: comments.map(c => ({
       id: c.id,
       userId: c.user_id,
@@ -339,18 +388,35 @@ app.get('/api/tasks/:id', authMiddleware, (req, res) => {
 });
 
 app.put('/api/tasks/:id', authMiddleware, (req, res) => {
-  const { status, assignee_id, deadline, title } = req.body;
+  const { status, assignee_ids, deadline, title, description } = req.body;
+  const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
+  if (!task) return res.status(404).json({ error: 'Task not found' });
+
+  if (assignee_ids && assignee_ids.length > 5) {
+    return res.status(400).json({ error: 'A task can have at most 5 assignees' });
+  }
+
   db.prepare(
-    'UPDATE tasks SET title = COALESCE(?, title), status = COALESCE(?, status), assignee_id = COALESCE(?, assignee_id), deadline = COALESCE(?, deadline) WHERE id = ?'
-  ).run(title, status, assignee_id, deadline, req.params.id);
+    'UPDATE tasks SET title = COALESCE(?, title), status = COALESCE(?, status), description = COALESCE(?, description), deadline = COALESCE(?, deadline) WHERE id = ?'
+  ).run(title, status, description, deadline, req.params.id);
+
+  if (assignee_ids !== undefined) {
+    db.prepare('DELETE FROM task_assignees WHERE task_id = ?').run(req.params.id);
+    const insertAssignee = db.prepare('INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)');
+    for (const userId of assignee_ids) {
+      insertAssignee.run(req.params.id, userId);
+    }
+  }
+
   const updated = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
-  res.json(getTaskWithAssignee(updated));
+  res.json({ ...updated, assignees: getAssigneesForTask(req.params.id) });
 });
 
 app.delete('/api/tasks/:id', authMiddleware, (req, res) => {
   const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(req.params.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
-  
+
+  db.prepare('DELETE FROM task_assignees WHERE task_id = ?').run(req.params.id);
   db.prepare('DELETE FROM comments WHERE task_id = ?').run(req.params.id);
   db.prepare('DELETE FROM files WHERE task_id = ?').run(req.params.id);
   db.prepare('DELETE FROM tasks WHERE id = ?').run(req.params.id);
@@ -375,27 +441,25 @@ const upload = multer({
       cb(null, `${Date.now()}-${crypto.randomUUID()}.${ext}`)
     }
   }),
-  limits: { fileSize: 10 * 1024 * 1024 } // 10MB limit
+  limits: { fileSize: 10 * 1024 * 1024 }
 })
 
-// ─── Task Files ────────────────────────────────────────────
 app.post('/api/tasks/:taskId/files', authMiddleware, upload.single('file'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' })
-  
+
   const id = `fil_${Date.now()}`
   const url = `/uploads/${req.file.filename}`
   db.prepare('INSERT INTO files (id, task_id, name, url) VALUES (?, ?, ?, ?)').run(id, req.params.taskId, req.file.originalname, url)
   res.status(201).json({ id, task_id: req.params.taskId, name: req.file.originalname, url, uploaded_at: new Date().toISOString() })
 })
 
-// ─── Static file serving for uploads ─────────────────────────
 app.use('/uploads', express.static(join(__dirname, 'uploads')))
 
-// ─── Health check ───────────────────────────────────────────
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
 app.listen(PORT, () => {
-  console.log(`Backend server running at http://localhost:${PORT}/api`);
+
+  console.log("Backend server running at http://localhost:3000/api");
 });

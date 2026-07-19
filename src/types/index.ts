@@ -4,6 +4,7 @@ export interface Project {
   name: string
   description: string
   createdAt: string
+  task_count: number
   tasks: Task[]
 }
 
@@ -16,7 +17,7 @@ export interface Task {
   title: string
   description: string
   status: TaskStatus
-  assignee?: User
+  assignees: User[]
   deadline?: string
   files: File[]
   comments: Comment[]

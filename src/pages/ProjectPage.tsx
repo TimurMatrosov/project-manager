@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
 import { DragDropContext, Droppable, Draggable, DropResult } from '@hello-pangea/dnd'
-import { useGetProjectQuery, useUpdateTaskMutation, useCreateTaskMutation, useGetUsersQuery, useDeleteTaskMutation, useDeleteProjectMutation, useUploadTaskFileMutation } from '../store/store'
+import { useGetProjectQuery, useUpdateTaskMutation, useCreateTaskMutation, useGetUsersQuery, useDeleteTaskMutation, useDeleteProjectMutation, useUploadTaskFileMutation, useUpdateProjectMutation } from '../store/store'
 import type { TaskStatus } from '../types'
 import { EmptyState } from '../components/EmptyState'
 
@@ -12,17 +12,21 @@ const COLUMNS: { key: TaskStatus; label: string }[] = [
   { key: 'Done', label: 'Done' },
 ]
 
+const MAX_ASSIGNEES = 5
+
 interface CreateTaskFormData {
   title: string
   description: string
-  assigneeId: string
   deadline: string
 }
 
 export const ProjectPage = () => {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const [showModal, setShowModal] = useState(false)
+  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [showEditProjectModal, setShowEditProjectModal] = useState(false)
+  const [showEditTaskModal, setShowEditTaskModal] = useState(false)
+  const [editingTask, setEditingTask] = useState<string | null>(null)
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null)
   const [dragError, setDragError] = useState<string | null>(null)
 
@@ -39,6 +43,7 @@ export const ProjectPage = () => {
   const { data: users = [] } = useGetUsersQuery()
 
   const [updateTask] = useUpdateTaskMutation()
+  const [updateProject] = useUpdateProjectMutation()
   const [createTask, { isLoading: creating }] = useCreateTaskMutation()
   const [deleteTask, { isLoading: deleting }] = useDeleteTaskMutation()
   const [deleteProject, { isLoading: deletingProject }] = useDeleteProjectMutation()
@@ -48,11 +53,23 @@ export const ProjectPage = () => {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [showProjectDeleteDialog, setShowProjectDeleteDialog] = useState(false)
 
-  const { register, handleSubmit, reset, formState: { errors } } = useForm<CreateTaskFormData>({
-    defaultValues: { assigneeId: '' }
-  })
+  const { register, handleSubmit, reset, formState: { errors } } = useForm<CreateTaskFormData>()
+  const [assigneeIds, setAssigneeIds] = useState<string[]>([])
   const [deadlineError, setDeadlineError] = useState<string | null>(null)
   const [uploadTaskFile] = useUploadTaskFileMutation()
+  const [assigneeError, setAssigneeError] = useState<string | null>(null)
+
+  // Edit task form state
+  const [editTitle, setEditTitle] = useState('')
+  const [editDescription, setEditDescription] = useState('')
+  const [editDeadline, setEditDeadline] = useState('')
+  const [editAssigneeIds, setEditAssigneeIds] = useState<string[]>([])
+  const [editAssigneeError, setEditAssigneeError] = useState<string | null>(null)
+
+  // Edit project form state
+  const [editProjectName, setEditProjectName] = useState('')
+  const [editProjectDescription, setEditProjectDescription] = useState('')
+  const [editProjectError, setEditProjectError] = useState<string | null>(null)
 
   // File upload state
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
@@ -116,8 +133,76 @@ export const ProjectPage = () => {
     }
   }
 
+  const toggleAssignee = (userId: string, currentIds: string[], setter: (ids: string[]) => void, errorSetter: (msg: string | null) => void) => {
+    errorSetter(null)
+    if (currentIds.includes(userId)) {
+      setter(currentIds.filter(id => id !== userId))
+    } else {
+      if (currentIds.length >= MAX_ASSIGNEES) {
+        errorSetter(`Maximum ${MAX_ASSIGNEES} assignees per task`)
+        return
+      }
+      setter([...currentIds, userId])
+    }
+  }
+
+  const openEditTask = (taskId: string) => {
+    const task = tasks.find(t => t.id === taskId)
+    if (!task) return
+    setEditingTask(taskId)
+    setEditTitle(task.title)
+    setEditDescription(task.description || '')
+    setEditDeadline(task.deadline || '')
+    setEditAssigneeIds(task.assignees?.map(a => a.id) || [])
+    setEditAssigneeError(null)
+    setShowEditTaskModal(true)
+  }
+
+  const handleEditTaskSave = async () => {
+    if (!editingTask) return
+    setEditAssigneeError(null)
+    try {
+      await updateTask({
+        id: editingTask,
+        data: {
+          title: editTitle,
+          description: editDescription,
+          deadline: editDeadline || undefined,
+          assignee_ids: editAssigneeIds,
+        },
+        projectId: id,
+      }).unwrap()
+      setShowEditTaskModal(false)
+      setEditingTask(null)
+    } catch (err: any) {
+      setEditAssigneeError(err?.data?.error || 'Failed to update task')
+    }
+  }
+
+  const openEditProject = () => {
+    if (!project) return
+    setEditProjectName(project.name)
+    setEditProjectDescription(project.description || '')
+    setEditProjectError(null)
+    setShowEditProjectModal(true)
+  }
+
+  const handleEditProjectSave = async () => {
+    if (!id) return
+    setEditProjectError(null)
+    try {
+      await updateProject({
+        id,
+        name: editProjectName,
+        description: editProjectDescription,
+      }).unwrap()
+      setShowEditProjectModal(false)
+    } catch (err: any) {
+      setEditProjectError(err?.data?.error || 'Failed to update project')
+    }
+  }
+
   const onAddTask = async (data: CreateTaskFormData) => {
-    // Validate deadline is not in the past
     if (data.deadline) {
       const deadlineDate = new Date(data.deadline)
       if (deadlineDate < new Date()) {
@@ -126,18 +211,17 @@ export const ProjectPage = () => {
       }
     }
     setDeadlineError(null)
+    setAssigneeError(null)
 
-    // Create the task first
     const result = await createTask({
       projectId: id,
       title: data.title,
       description: data.description,
       status: 'To Do' as TaskStatus,
-      assigneeId: data.assigneeId || undefined,
+      assignee_ids: assigneeIds,
       deadline: data.deadline || undefined,
     }).unwrap()
 
-    // Upload files if any
     if (selectedFiles.length > 0) {
       setIsUploading(true)
       const uploadErrors: Record<string, string> = {}
@@ -155,8 +239,9 @@ export const ProjectPage = () => {
     }
 
     reset()
+    setAssigneeIds([])
     setSelectedFiles([])
-    setShowModal(false)
+    setShowCreateModal(false)
   }
 
   const handleDeleteTask = async () => {
@@ -197,9 +282,21 @@ export const ProjectPage = () => {
             </svg>
             Back to Projects
           </button>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-700">
-            {loadingProject ? 'Loading…' : project?.name || 'Project'}
-          </h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-700">
+              {loadingProject ? 'Loading…' : project?.name || 'Project'}
+            </h1>
+            <button
+              onClick={openEditProject}
+              className="text-slate-400 hover:text-blue-500 transition-colors"
+              title="Edit project"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            </button>
+          </div>
           {project?.description && (
             <p className="mt-1 text-sm text-slate-500">{project.description}</p>
           )}
@@ -214,7 +311,7 @@ export const ProjectPage = () => {
             </svg>
           </button>
           <button
-            onClick={() => setShowModal(true)}
+            onClick={() => setShowCreateModal(true)}
             className="btn-primary flex items-center gap-2 shadow-elevation"
           >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
@@ -225,7 +322,7 @@ export const ProjectPage = () => {
         </div>
       </div>
 
-      {/* ── Signature: Progress Rail ── */}
+      {/* Progress Rail */}
       {tasks.length > 0 && (
         <div className="flex items-center gap-4 rounded-md border border-elevated bg-surface px-4 py-3">
           <span className="font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Progress</span>
@@ -290,7 +387,6 @@ export const ProjectPage = () => {
                                 ref={provided.innerRef}
                                 {...provided.draggableProps}
                                 {...provided.dragHandleProps}
-                                onClick={() => navigate(`/project/${id}/task/${task.id}`)}
                                 className={`cursor-pointer rounded-md border bg-surface p-4 transition-all hover:border-slate-400 hover:shadow-elevation group ${
                                   snapshot.isDragging
                                     ? 'border-blue-400 ring-2 ring-blue-200'
@@ -298,13 +394,30 @@ export const ProjectPage = () => {
                                 }`}
                               >
                                 <div className="flex items-start justify-between gap-2">
-                                  <p className="flex-1 text-sm font-medium text-slate-700">
+                                  <p
+                                    className="flex-1 text-sm font-medium text-slate-700 hover:text-blue-500"
+                                    onClick={() => navigate(`/project/${id}/task/${task.id}`)}
+                                  >
                                     {task.title}
                                   </p>
                                   <div className="flex items-center gap-1">
                                     {updatingTaskId === task.id && (
                                       <span className="ml-2 animate-pulse text-xs text-blue-500">⏳</span>
                                     )}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        openEditTask(task.id)
+                                      }}
+                                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-blue-500 transition-opacity"
+                                      title="Edit task"
+                                    >
+                                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
+                                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                                      </svg>
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -330,12 +443,13 @@ export const ProjectPage = () => {
                                     {new Date(task.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                   </p>
                                 )}
-                                {task.assignee && (
-                                  <div className="mt-2 flex items-center gap-1.5">
-                                    <div className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 text-[10px] font-medium text-blue-700">
-                                      {task.assignee.name?.charAt(0)?.toUpperCase()}
-                                    </div>
-                                    <span className="text-xs text-slate-500">{task.assignee.name}</span>
+                                {task.assignees && task.assignees.length > 0 && (
+                                  <div className="mt-2 flex items-center gap-1 flex-wrap">
+                                    {task.assignees.map(a => (
+                                      <span key={a.id} className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-100 text-[10px] font-medium text-blue-700" title={a.name}>
+                                        {a.name?.charAt(0)?.toUpperCase()}
+                                      </span>
+                                    ))}
                                   </div>
                                 )}
                               </div>
@@ -353,8 +467,136 @@ export const ProjectPage = () => {
         </div>
       </DragDropContext>
 
-      {/* Add Task Modal */}
-      {showModal && (
+      {/* ── Edit Project Modal ────────────────── */}
+      {showEditProjectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 animate-fadeIn">
+          <div className="w-full max-w-md rounded-md border border-elevated bg-surface shadow-modal p-8 animate-slideUp">
+            <h2 className="mb-6 text-xl font-medium text-slate-700">Edit Project</h2>
+            {editProjectError && (
+              <div className="mb-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                {editProjectError}
+              </div>
+            )}
+            <div className="space-y-5">
+              <div>
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Name</label>
+                <input
+                  type="text"
+                  value={editProjectName}
+                  onChange={(e) => setEditProjectName(e.target.value)}
+                  className="input"
+                  placeholder="Project name"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Description</label>
+                <textarea
+                  rows={3}
+                  value={editProjectDescription}
+                  onChange={(e) => setEditProjectDescription(e.target.value)}
+                  className="input resize-none"
+                  placeholder="Brief description (optional)"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  onClick={() => setShowEditProjectModal(false)}
+                  className="btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleEditProjectSave}
+                  className="btn-primary shadow-elevation"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Edit Task Modal ───────────────────── */}
+      {showEditTaskModal && editingTask && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 animate-fadeIn">
+          <div className="w-full max-w-md rounded-md border border-elevated bg-surface shadow-modal p-8 animate-slideUp">
+            <h2 className="mb-6 text-xl font-medium text-slate-700">Edit Task</h2>
+            {editAssigneeError && (
+              <div className="mb-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                {editAssigneeError}
+              </div>
+            )}
+            <div className="space-y-5">
+              <div>
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Title</label>
+                <input
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="input"
+                  placeholder="Task title"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Description</label>
+                <textarea
+                  rows={3}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  className="input resize-none"
+                  placeholder="Brief description (optional)"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Assignees ({editAssigneeIds.length}/{MAX_ASSIGNEES})</label>
+                <div className="space-y-1 max-h-40 overflow-y-auto">
+                  {users.map(user => {
+                    const selected = editAssigneeIds.includes(user.id)
+                    return (
+                      <label key={user.id} className="flex items-center gap-2 cursor-pointer rounded px-2 py-1.5 hover:bg-card text-sm text-slate-600">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => toggleAssignee(user.id, editAssigneeIds, setEditAssigneeIds, setEditAssigneeError)}
+                          className="rounded border-elevated text-blue-500 focus:ring-blue-500"
+                        />
+                        {user.name}
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Deadline</label>
+                <input
+                  type="datetime-local"
+                  value={editDeadline}
+                  onChange={(e) => setEditDeadline(e.target.value)}
+                  className="input"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  onClick={() => setShowEditTaskModal(false)}
+                  className="btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleEditTaskSave}
+                  className="btn-primary shadow-elevation"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Add Task Modal ────────────────────── */}
+      {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 animate-fadeIn">
           <div className="w-full max-w-md rounded-md border border-elevated bg-surface shadow-modal p-8 animate-slideUp">
             <h2 className="mb-6 text-xl font-medium text-slate-700">Add Task</h2>
@@ -386,21 +628,28 @@ export const ProjectPage = () => {
                 />
               </div>
               <div>
-                <label htmlFor="taskAssignee" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
-                  Assignee
+                <label className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
+                  Assignees ({assigneeIds.length}/{MAX_ASSIGNEES})
                 </label>
-                <select
-                  id="taskAssignee"
-                  {...register('assigneeId')}
-                  className="input"
-                >
-                  <option value="">Unassigned</option>
-                  {users.map(user => (
-                    <option key={user.id} value={user.id}>
-                      {user.name}
-                    </option>
-                  ))}
-                </select>
+                {assigneeError && (
+                  <p className="mb-2 text-xs font-medium text-red-600">{assigneeError}</p>
+                )}
+                <div className="space-y-1 max-h-40 overflow-y-auto">
+                  {users.map(user => {
+                    const selected = assigneeIds.includes(user.id)
+                    return (
+                      <label key={user.id} className="flex items-center gap-2 cursor-pointer rounded px-2 py-1.5 hover:bg-card text-sm text-slate-600">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => toggleAssignee(user.id, assigneeIds, setAssigneeIds, setAssigneeError)}
+                          className="rounded border-elevated text-blue-500 focus:ring-blue-500"
+                        />
+                        {user.name}
+                      </label>
+                    )
+                  })}
+                </div>
               </div>
               <div>
                 <label htmlFor="taskDeadline" className="mb-1.5 block font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
@@ -447,7 +696,6 @@ export const ProjectPage = () => {
                   <p className="text-xs text-slate-500">Click to upload or drag and drop</p>
                 </div>
 
-                {/* Selected files list */}
                 {selectedFiles.length > 0 && (
                   <div className="mt-3 space-y-2">
                     {selectedFiles.map((file, index) => (
@@ -474,7 +722,6 @@ export const ProjectPage = () => {
                   </div>
                 )}
 
-                {/* File upload errors */}
                 {Object.entries(fileUploadErrors).map(([fileName, error]) => (
                   <p key={fileName} className="mt-1.5 text-xs font-medium text-red-600">{fileName}: {error}</p>
                 ))}
@@ -483,7 +730,7 @@ export const ProjectPage = () => {
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  onClick={() => setShowCreateModal(false)}
                   disabled={isUploading}
                   className="btn-secondary"
                 >

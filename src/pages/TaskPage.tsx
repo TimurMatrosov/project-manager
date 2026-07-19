@@ -134,15 +134,21 @@ export const TaskPage = () => {
             </div>
           )}
 
-          {/* Assignee */}
-          {task.assignee && (
+          {/* Assignees */}
+          {task.assignees && task.assignees.length > 0 && (
             <div>
-              <p className="mb-1.5 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">Assignee</p>
-              <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-medium text-blue-700">
-                  {task.assignee.name?.charAt(0)?.toUpperCase()}
-                </span>
-                <span className="text-sm text-slate-600">{task.assignee.name}</span>
+              <p className="mb-1.5 font-mono text-xs font-medium tracking-wider text-slate-400 uppercase">
+                Assignees ({task.assignees.length})
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {task.assignees.map(assignee => (
+                  <div key={assignee.id} className="flex items-center gap-2">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs font-medium text-blue-700">
+                      {assignee.name?.charAt(0)?.toUpperCase()}
+                    </span>
+                    <span className="text-sm text-slate-600">{assignee.name}</span>
+                  </div>
+                ))}
               </div>
             </div>
           )}
